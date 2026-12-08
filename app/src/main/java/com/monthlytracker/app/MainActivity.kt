@@ -1,7 +1,10 @@
 package com.monthlytracker.app
 
 import android.annotation.SuppressLint
+import android.Manifest
 import android.app.Activity
+import android.content.pm.PackageManager
+import android.os.Build
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -50,10 +53,25 @@ class MainActivity : AppCompatActivity() {
     private var pendingExportContent: String? = null
     private var pageReady = false
 
+    private val notifPermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        KeepAliveService.setEnabled(this, true)
+        if (pageReady) {
+            webView.evaluateJavascript("window.refreshAutoTrackStatus && window.refreshAutoTrackStatus()", null)
+        }
+        Toast.makeText(
+            this,
+            if (granted) "后台保活守护已开启（通知栏静音常驻）" else "保活已开启（建议允许通知以获得最佳保活效果）",
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
     private val expenseReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (pageReady) {
                 webView.evaluateJavascript("window.syncAutoExpenses && window.syncAutoExpenses()", null)
+                webView.evaluateJavascript("window.checkPendingQuickDraft && window.checkPendingQuickDraft()", null)
             }
         }
     }
@@ -216,7 +234,18 @@ class MainActivity : AppCompatActivity() {
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
 
+        if (KeepAliveService.isEnabled(this)) {
+            KeepAliveService.setEnabled(this, true)
+        }
         webView.loadUrl("https://appassets.androidplatform.net/assets/index.html")
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (pageReady) {
+            webView.evaluateJavascript("window.checkPendingQuickDraft && window.checkPendingQuickDraft()", null)
+        }
     }
 
     override fun onResume() {
@@ -224,6 +253,7 @@ class MainActivity : AppCompatActivity() {
         if (pageReady) {
             webView.evaluateJavascript("window.refreshAutoTrackStatus && window.refreshAutoTrackStatus()", null)
             webView.evaluateJavascript("window.syncAutoExpenses && window.syncAutoExpenses()", null)
+            webView.evaluateJavascript("window.checkPendingQuickDraft && window.checkPendingQuickDraft()", null)
         }
     }
 
@@ -476,6 +506,30 @@ class MainActivity : AppCompatActivity() {
         fun isNotificationListenerEnabled(): Boolean = checkNotificationAccess()
 
         @JavascriptInterface
+        fun isKeepAliveEnabled(): Boolean = KeepAliveService.isEnabled(this@MainActivity)
+
+        @JavascriptInterface
+        fun toggleKeepAlive(enable: Boolean) {
+            runOnUiThread {
+                if (!enable) {
+                    KeepAliveService.setEnabled(this@MainActivity, false)
+                    webView.evaluateJavascript("window.refreshAutoTrackStatus && window.refreshAutoTrackStatus()", null)
+                    Toast.makeText(this@MainActivity, "已关闭后台保活守护", Toast.LENGTH_SHORT).show()
+                    return@runOnUiThread
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    KeepAliveService.setEnabled(this@MainActivity, true)
+                    webView.evaluateJavascript("window.refreshAutoTrackStatus && window.refreshAutoTrackStatus()", null)
+                    Toast.makeText(this@MainActivity, "后台保活守护已开启（通知栏静音常驻）", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        @JavascriptInterface
         fun isAccessibilityServiceEnabled(): Boolean {
             return try {
                 val enabled = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: ""
@@ -494,6 +548,12 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun getAccessibilityDebugLogs(): String {
+            val prefs = getSharedPreferences(PaymentNotificationService.PREFS_NAME, Context.MODE_PRIVATE)
+            return prefs.getString(WeChatAccessibilityService.KEY_DEBUG_LOGS, "[]") ?: "[]"
+        }
+
+        @JavascriptInterface
         fun openAccessibilitySettings() {
             runOnUiThread {
                 try { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
@@ -509,6 +569,14 @@ class MainActivity : AppCompatActivity() {
                     startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply { data = Uri.parse("package:$packageName") })
                 }
             }
+        }
+
+        @JavascriptInterface
+        fun consumePendingQuickDraft(): String {
+            val prefs = getSharedPreferences(PaymentNotificationService.PREFS_NAME, Context.MODE_PRIVATE)
+            val raw = prefs.getString(PaymentNotificationService.KEY_QUICK_DRAFT, "") ?: ""
+            if (raw.isNotEmpty()) prefs.edit().remove(PaymentNotificationService.KEY_QUICK_DRAFT).apply()
+            return raw
         }
 
         @JavascriptInterface

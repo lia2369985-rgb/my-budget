@@ -1,6 +1,11 @@
 package com.monthlytracker.app
 
 import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.os.Build
+import androidx.core.app.NotificationCompat
 import android.content.Context
 import android.content.Intent
 import android.service.notification.NotificationListenerService
@@ -83,7 +88,13 @@ class PaymentNotificationService : NotificationListenerService() {
             }
 
             val cleanBody = fullText.replace("微信支付", "").replace("支付宝", "").trim().take(30)
-            val note = if (isSelfTransfer) "[内部互转] $cleanBody" else "[$sourceLabel] $cleanBody"
+            val isGenericPayOnly = Regex("""^(?:已)?(?:支付|付款|消费|支出|扣款)[¥￥人民币RMB\s0-9.,元]*$""").matches(cleanBody)
+            val mealLbl = if (!isIncome && category == "food" && isGenericPayOnly) getMealPeriodLabel(amount) else null
+            val note = when {
+                isSelfTransfer -> "[内部互转] $cleanBody"
+                mealLbl != null -> "[$sourceLabel] $mealLbl"
+                else -> "[$sourceLabel] $cleanBody"
+            }
             val dateStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
 
             return JSONObject().apply {
@@ -178,14 +189,21 @@ class PaymentNotificationService : NotificationListenerService() {
             }
             if (matched.isNotEmpty()) return matched
 
-            // Meal-time fallback for small campus dining payments
+            // Full 4-meal campus dining time fallback (when WeChat notification only says "支付10元" with no merchant name)
+            if (getMealPeriodLabel(amount) != null) return "food"
+            return "other"
+        }
+
+        private fun getMealPeriodLabel(amount: Double): String? {
             val cal = Calendar.getInstance()
             val mins = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
-            val isMealTime = (mins in (10 * 60 + 45)..(13 * 60 + 45)) ||
-                (mins in (16 * 60 + 45)..(19 * 60 + 45)) ||
-                (mins in (21 * 60 + 30)..(23 * 60 + 45))
-            if (isMealTime && amount in 2.0..50.0) return "food"
-            return "other"
+            return when {
+                mins in (6 * 60 + 30)..(9 * 60 + 45) && amount in 1.0..28.0 -> "早餐消费"
+                mins in (10 * 60 + 45)..(14 * 60 + 0) && amount in 2.0..55.0 -> "午餐消费"
+                mins in (16 * 60 + 45)..(20 * 60 + 30) && amount in 2.0..55.0 -> "晚餐消费"
+                mins in (21 * 60 + 0)..(23 * 60 + 59) && amount in 2.0..45.0 -> "夜宵消费"
+                else -> null
+            }
         }
 
         private fun isHolidayGiftIncome(text: String, amount: Double): Boolean {
@@ -326,6 +344,91 @@ class PaymentNotificationService : NotificationListenerService() {
             return if (ok) obj else null
         }
 
+        const val QUICK_ENTRY_CHANNEL = "quick_entry_channel"
+        const val KEY_QUICK_DRAFT = "pending_quick_draft"
+        const val ACTION_QUICK_ENTRY = "com.monthlytracker.app.QUICK_ENTRY"
+        const val KEY_LAST_PROMPT = "last_prompt_key"
+        const val KEY_LAST_PROMPT_TIME = "last_prompt_time"
+
+        fun maybePromptQuickEntry(context: Context, pkg: String, title: String, content: String) {
+            val fullText = "$title $content".replace(Regex("""\s+"""), " ").trim()
+            if (fullText.isEmpty() || IGNORE_KEYWORDS.any { fullText.contains(it) }) return
+
+            val isTransferPrompt = Regex("""\[转账\]|请收款|向你转账|微信转账|待确认收款""").containsMatchIn(fullText)
+            val isRedPacketPrompt = Regex("""\[微信红包\]|发来一个红包|领取红包""").containsMatchIn(fullText)
+            val isRefundPrompt = Regex("""退款通知|退款到账|已退回|已退还|退款成功""").containsMatchIn(fullText)
+            if (!isTransferPrompt && !isRedPacketPrompt && !isRefundPrompt) return
+
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val now = System.currentTimeMillis()
+            val pKey = "$title|${content.take(12)}"
+            if (pKey == prefs.getString(KEY_LAST_PROMPT, null) && (now - prefs.getLong(KEY_LAST_PROMPT_TIME, 0L)) < 60_000L) {
+                return
+            }
+            prefs.edit().putString(KEY_LAST_PROMPT, pKey).putLong(KEY_LAST_PROMPT_TIME, now).apply()
+
+            val persona = prefs.getString(KEY_PERSONA, "student") ?: "student"
+            val rulesJson = prefs.getString(KEY_MERCHANT_RULES, "{}") ?: "{}"
+            val peer = title.trim().ifEmpty { if (pkg == WECHAT_PKG) "微信好友" else "支付宝" }
+            val kindLabel = when {
+                isRefundPrompt -> "退款"
+                isRedPacketPrompt -> "红包"
+                else -> "转账"
+            }
+
+            val txType = "income"
+            val category = when {
+                isRefundPrompt -> "refund_back"
+                isRedPacketPrompt && persona == "student" && isHolidayGiftIncome("$peer $fullText", 0.0) -> "elder_gift"
+                else -> matchLearnedMerchant("$peer $fullText", txType, rulesJson) ?: guessIncomeCategory("$peer $kindLabel $fullText", persona, 0.0)
+            }
+
+            val note = if (isRefundPrompt) "[微信] 退款到账" else "[微信] ${peer} ${kindLabel}"
+            val draft = JSONObject().apply {
+                put("type", txType)
+                put("category", category)
+                put("note", note)
+                put("date", SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()))
+            }
+            prefs.edit().putString(KEY_QUICK_DRAFT, draft.toString()).apply()
+
+            try {
+                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    val ch = NotificationChannel(
+                        QUICK_ENTRY_CHANNEL,
+                        "微信转账/退款 1 秒快捷补录",
+                        NotificationManager.IMPORTANCE_HIGH
+                    ).apply {
+                        description = "检测到微信“请收款/红包/退款”通知时，点击直接打开已填好人名和分类的记账键盘"
+                    }
+                    nm.createNotificationChannel(ch)
+                }
+                val openIntent = Intent(context, MainActivity::class.java).apply {
+                    action = ACTION_QUICK_ENTRY
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                }
+                val pi = PendingIntent.getActivity(
+                    context,
+                    (System.currentTimeMillis() % 10000).toInt(),
+                    openIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                val notifTitle = if (isRefundPrompt) "检测到微信退款通知" else "收到「$peer」的微信$kindLabel"
+                val notifBody = "已预填对方与分类，点此只输金额 1 秒入账"
+                val notification = NotificationCompat.Builder(context, QUICK_ENTRY_CHANNEL)
+                    .setSmallIcon(R.mipmap.ic_launcher)
+                    .setContentTitle(notifTitle)
+                    .setContentText(notifBody)
+                    .setAutoCancel(true)
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setContentIntent(pi)
+                    .build()
+                nm.notify((System.currentTimeMillis() % 50000).toInt() + 30000, notification)
+            } catch (_: Throwable) {
+            }
+        }
+
         fun enqueueExpense(context: Context, expense: JSONObject, bypassShortDedup: Boolean = false): Boolean {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val now = System.currentTimeMillis()
@@ -359,7 +462,14 @@ class PaymentNotificationService : NotificationListenerService() {
             .filter { it.isNotBlank() }
             .distinct()
             .joinToString(" ")
-        val parsed = parseNotification(applicationContext, pkg, title, body) ?: return
-        enqueueExpense(applicationContext, parsed)
+        val parsed = parseNotification(applicationContext, pkg, title, body)
+        if (parsed != null) {
+            enqueueExpense(applicationContext, parsed)
+            return
+        }
+        // Fallback: WeChat transfer / red-packet / refund notification without amount -> 1-tap quick-entry reminder!
+        if (pkg == WECHAT_PKG || pkg == ALIPAY_PKG) {
+            maybePromptQuickEntry(applicationContext, pkg, title, body)
+        }
     }
 }

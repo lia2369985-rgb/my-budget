@@ -11,8 +11,8 @@ android {
         applicationId = "com.monthlytracker.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 12
-        versionName = "2.4.4"
+        versionCode = 15
+        versionName = "2.5.1"
     }
 
     buildFeatures {

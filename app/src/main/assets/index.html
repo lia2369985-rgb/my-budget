@@ -594,7 +594,10 @@
       <details class="clean-details">
         <summary><span>后台防清理与无障碍开启提示</span><span>▾</span></summary>
         <div style="margin-top:8px;">
-          <button type="button" class="tool-btn" id="openBatteryBtn" style="width:100%;margin-bottom:6px;">允许后台防清理（忽略电池优化）</button>
+          <div class="tools-grid" style="margin-bottom:6px;">
+            <button type="button" class="tool-btn" id="toggleKeepAliveBtn" style="background:var(--primary);color:#fff;border-color:transparent;">开启后台保活守护</button>
+            <button type="button" class="tool-btn" id="openBatteryBtn">允许后台防清理</button>
+          </div>
           <div class="manage-sub" style="line-height:1.6;">开启「无障碍读屏」后，打开微信收款页、退款页、转账成功页或账单详情页即可自动抓取金额与对方备注（仅本地识别、不读密码）。</div>
           <div id="accDebugLogBox" class="manage-sub" style="margin-top:6px;padding:6px 8px;border-radius:10px;background:var(--card-soft);white-space:pre-line;display:none;"></div>
         </div>
@@ -1317,10 +1320,12 @@
     if (/电影|游戏|steam|旅游|酒店|门票|ktv|健身/.test(s)) return "fun";
     if (/医院|药店|诊所|体检|牙科/.test(s)) return state.persona === "worker" ? "health" : "other";
     if (/红包|转账|礼物|聚餐|室友|请客|生日/.test(s)) return "social";
-    if (typeof hourMin === "number" && Number(amount) >= 2 && Number(amount) <= 50) {
-      const isMeal = (hourMin >= 10 * 60 + 45 && hourMin <= 13 * 60 + 45)
-        || (hourMin >= 16 * 60 + 45 && hourMin <= 19 * 60 + 45)
-        || (hourMin >= 21 * 60 + 30 && hourMin <= 23 * 60 + 45);
+    if (typeof hourMin === "number") {
+      const a = Number(amount || 0);
+      const isMeal = (hourMin >= 6 * 60 + 30 && hourMin <= 9 * 60 + 45 && a >= 1 && a <= 28)
+        || (hourMin >= 10 * 60 + 45 && hourMin <= 14 * 60 && a >= 2 && a <= 55)
+        || (hourMin >= 16 * 60 + 45 && hourMin <= 20 * 60 + 30 && a >= 2 && a <= 55)
+        || (hourMin >= 21 * 60 && hourMin <= 23 * 60 + 59 && a >= 2 && a <= 45);
       if (isMeal) return "food";
     }
     return "other";
@@ -1487,6 +1492,28 @@
         else if (fixedCount > 0) showToast(`已按金额自动修正 ${fixedCount} 笔账单的真实日期`);
         else if (addedCount > 0) showToast(`已自动同步 ${addedCount} 笔收支记录`);
       }
+    } catch (e) {}
+  };
+
+  window.checkPendingQuickDraft = function () {
+    if (!window.AndroidBridge || !window.AndroidBridge.consumePendingQuickDraft) return;
+    try {
+      const raw = window.AndroidBridge.consumePendingQuickDraft();
+      if (!raw) return;
+      const d = JSON.parse(raw);
+      if (!d || !d.note) return;
+      editingTxId = null;
+      txModalType = d.type === "income" ? "income" : "expense";
+      selectedCatId = d.category || (txModalType === "income" ? "wechat_friend" : "other");
+      calcExpr = "";
+      document.getElementById("txTypeExpBtn").classList.toggle("active", txModalType === "expense");
+      document.getElementById("txTypeIncBtn").classList.toggle("active", txModalType === "income");
+      document.getElementById("txNoteInput").value = d.note || "";
+      document.getElementById("txDateInput").value = d.date || todayStr();
+      document.getElementById("deleteTxBtn").style.display = "none";
+      renderCatPicker(); updateCalcUI();
+      document.getElementById("txModal").classList.add("open");
+      showToast("已为你预填好对方与分类，输入金额即可保存");
     } catch (e) {}
   };
 
@@ -2087,11 +2114,25 @@
     }
     const ab = document.getElementById("openAccBtn");
     if (ab) ab.textContent = accOn ? "无障碍读屏（已开启）" : "无障碍读屏（微信转账）";
+    const kabBtn = document.getElementById("toggleKeepAliveBtn");
+    const keepOn = Boolean(window.AndroidBridge.isKeepAliveEnabled && window.AndroidBridge.isKeepAliveEnabled());
+    if (kabBtn) {
+      kabBtn.textContent = keepOn ? "保活守护已开启（点此关闭）" : "开启后台保活守护";
+      kabBtn.style.background = keepOn ? "var(--card-soft)" : "var(--primary)";
+      kabBtn.style.color = keepOn ? "var(--text-main)" : "#fff";
+    }
   };
   const nb = document.getElementById("openNotifyBtn");
   if (nb) nb.addEventListener("click", () => { if (window.AndroidBridge && window.AndroidBridge.openNotificationSettings) window.AndroidBridge.openNotificationSettings(); });
   const ab = document.getElementById("openAccBtn");
   if (ab) ab.addEventListener("click", () => { if (window.AndroidBridge && window.AndroidBridge.openAccessibilitySettings) window.AndroidBridge.openAccessibilitySettings(); });
+  const kab = document.getElementById("toggleKeepAliveBtn");
+  if (kab) kab.addEventListener("click", () => {
+    if (window.AndroidBridge && window.AndroidBridge.toggleKeepAlive) {
+      const cur = Boolean(window.AndroidBridge.isKeepAliveEnabled && window.AndroidBridge.isKeepAliveEnabled());
+      window.AndroidBridge.toggleKeepAlive(!cur);
+    }
+  });
   const bb = document.getElementById("openBatteryBtn");
   if (bb) bb.addEventListener("click", () => { if (window.AndroidBridge && window.AndroidBridge.openBatterySettings) window.AndroidBridge.openBatterySettings(); });
 
@@ -2363,6 +2404,7 @@
   if (window.refreshAutoTrackStatus) window.refreshAutoTrackStatus();
   syncSmartRulesToNative();
   if (window.syncAutoExpenses) window.syncAutoExpenses();
+  if (window.checkPendingQuickDraft) window.checkPendingQuickDraft();
 })();
 </script>
 </body>
