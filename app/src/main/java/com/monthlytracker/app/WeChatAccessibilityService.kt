@@ -28,39 +28,53 @@ class WeChatAccessibilityService : AccessibilityService() {
         )
     }
 
+    override fun onServiceConnected() {
+        try {
+            super.onServiceConnected()
+        } catch (_: Throwable) {
+        }
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (event == null) return
-        val pkg = event.packageName?.toString() ?: return
-        if (pkg != WECHAT_PKG && pkg != ALIPAY_PKG) return
+        try {
+            if (event == null) return
+            val pkg = event.packageName?.toString() ?: return
+            if (pkg != WECHAT_PKG && pkg != ALIPAY_PKG) return
 
-        val now = System.currentTimeMillis()
-        if (now - lastScanTime < SCAN_DEBOUNCE_MS) return
-        lastScanTime = now
+            val now = System.currentTimeMillis()
+            if (now - lastScanTime < SCAN_DEBOUNCE_MS) return
+            lastScanTime = now
 
-        val root = rootInActiveWindow ?: return
-        val texts = ArrayList<String>(64)
-        collectVisibleTexts(root, texts, 180)
-        if (texts.size < 2) return
+            val root = try { rootInActiveWindow } catch (_: Throwable) { null } ?: return
+            val texts = ArrayList<String>(64)
+            collectVisibleTexts(root, texts, 180)
+            if (texts.size < 2) return
 
-        parseScreenTexts(pkg, texts)
+            parseScreenTexts(pkg, texts)
+        } catch (_: Throwable) {
+            // Never allow any OEM UI-tree quirk to crash or disable the AccessibilityService
+        }
     }
 
     override fun onInterrupt() {}
 
     private fun collectVisibleTexts(node: AccessibilityNodeInfo?, out: MutableList<String>, limit: Int) {
         if (node == null || out.size >= limit) return
-        if (node.isPassword) return
-        val t = node.text?.toString()?.trim()
-        if (!t.isNullOrEmpty() && t.length <= 80) {
-            out.add(t)
-        }
-        val count = node.childCount
-        for (i in 0 until count) {
-            if (out.size >= limit) break
-            val child = node.getChild(i)
-            if (child != null) {
-                collectVisibleTexts(child, out, limit)
+        try {
+            if (node.isPassword) return
+            val t = node.text?.toString()?.trim()
+            if (!t.isNullOrEmpty() && t.length <= 80) {
+                out.add(t)
             }
+            val count = node.childCount
+            for (i in 0 until count) {
+                if (out.size >= limit) break
+                val child = try { node.getChild(i) } catch (_: Throwable) { null }
+                if (child != null) {
+                    collectVisibleTexts(child, out, limit)
+                }
+            }
+        } catch (_: Throwable) {
         }
     }
 
@@ -76,7 +90,6 @@ class WeChatAccessibilityService : AccessibilityService() {
 
         val sourceLabel = if (pkg == WECHAT_PKG) "微信读屏" else "支付宝读屏"
 
-        // Find amount (prioritize signed amounts on bill detail, then ¥ amounts)
         var detectedType: String? = null
         var amount: Double? = null
 
@@ -114,7 +127,6 @@ class WeChatAccessibilityService : AccessibilityService() {
             "expense"
         }
 
-        // Extract counterparty / merchant name & transfer note
         val candidates = texts.filter { t ->
             t.length in 2..36 &&
                 t !in UI_NOISE &&
@@ -124,7 +136,6 @@ class WeChatAccessibilityService : AccessibilityService() {
                 !Regex("""^(零钱|银行卡|储蓄卡|信用卡|花呗|余额宝|亲属卡)""").containsMatchIn(t)
         }
 
-        // Look for explicit "转账说明" / "商品" next value if on bill detail
         var extraDesc = ""
         for (i in 0 until texts.size - 1) {
             if (texts[i] == "商品" || texts[i] == "转账说明" || texts[i] == "收款方备注") {
@@ -159,7 +170,10 @@ class WeChatAccessibilityService : AccessibilityService() {
             val signStr = if (txType == "income") "+" else "-"
             val msg = "已自动记账：$hint $signStr¥${String.format(Locale.US, "%.2f", finalAmount)}"
             mainHandler.post {
-                Toast.makeText(applicationContext, msg, Toast.LENGTH_SHORT).show()
+                try {
+                    Toast.makeText(applicationContext, msg, Toast.LENGTH_SHORT).show()
+                } catch (_: Throwable) {
+                }
             }
         }
     }
