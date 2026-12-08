@@ -7,8 +7,12 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.net.Uri
+import android.graphics.Color
 import android.os.Bundle
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.provider.Settings
+import android.util.Xml
 import android.webkit.JavascriptInterface
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -28,13 +32,19 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebViewAssetLoader
 import org.json.JSONObject
+import org.xmlpull.v1.XmlPullParser
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.nio.charset.Charset
+import java.time.LocalDate
+import java.util.zip.ZipInputStream
 
 class MainActivity : AppCompatActivity() {
 
+    private lateinit var rootLayout: FrameLayout
     private lateinit var webView: WebView
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private var pendingExportContent: String? = null
@@ -58,6 +68,36 @@ class MainActivity : AppCompatActivity() {
             WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
         } else null
         callback.onReceiveValue(uris)
+    }
+
+    private val billPickerLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode != Activity.RESULT_OK) return@registerForActivityResult
+        val uri = result.data?.data ?: return@registerForActivityResult
+        Thread {
+            try {
+                val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: throw IllegalStateException("无法读取所选文件")
+                val isZipXlsx = bytes.size >= 4 &&
+                    bytes[0] == 0x50.toByte() && bytes[1] == 0x4B.toByte() &&
+                    bytes[2] == 0x03.toByte() && bytes[3] == 0x04.toByte()
+
+                val csvText = if (isZipXlsx) {
+                    parseXlsxToCsv(bytes)
+                } else {
+                    decodeCsvBytes(bytes)
+                }
+                val jsArg = JSONObject.quote(csvText)
+                runOnUiThread {
+                    webView.evaluateJavascript("window.onNativeBillFileLoaded && window.onNativeBillFileLoaded($jsArg)", null)
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    Toast.makeText(this, "读取账单失败：${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }.start()
     }
 
     private val createDocumentLauncher = registerForActivityResult(
@@ -84,13 +124,27 @@ class MainActivity : AppCompatActivity() {
             isAppearanceLightNavigationBars = true
         }
 
+        rootLayout = FrameLayout(this).apply {
+            setBackgroundColor(Color.parseColor("#F3F2ED"))
+        }
         webView = WebView(this)
-        setContentView(webView)
+        rootLayout.addView(
+            webView,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+        setContentView(rootLayout)
 
-        ViewCompat.setOnApplyWindowInsetsListener(webView) { view, insets ->
-            val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            view.setPadding(systemBars.left, systemBars.top, systemBars.right, systemBars.bottom)
-            insets
+        ViewCompat.setOnApplyWindowInsetsListener(rootLayout) { view, insets ->
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            val bottomPad = maxOf(bars.bottom, ime.bottom)
+            view.setPadding(bars.left, bars.top, bars.right, bottomPad)
+            WindowInsetsCompat.CONSUMED
         }
 
         val assetLoader = WebViewAssetLoader.Builder()
@@ -132,7 +186,6 @@ class MainActivity : AppCompatActivity() {
                 val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
                     type = "*/*"
-                    putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("text/csv", "text/comma-separated-values", "application/json", "text/plain"))
                 }
                 return try {
                     fileChooserLauncher.launch(intent)
@@ -179,6 +232,155 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
+    private fun decodeCsvBytes(bytes: ByteArray): String {
+        val utf8 = String(bytes, Charsets.UTF_8)
+        if (!utf8.contains('\uFFFD')) return utf8
+        return try {
+            String(bytes, Charset.forName("GB18030"))
+        } catch (_: Exception) {
+            utf8
+        }
+    }
+
+    private fun colRefToIndex(cellRef: String): Int {
+        var idx = 0
+        for (ch in cellRef) {
+            if (ch in 'A'..'Z') {
+                idx = idx * 26 + (ch - 'A' + 1)
+            } else if (ch in 'a'..'z') {
+                idx = idx * 26 + (ch - 'a' + 1)
+            } else {
+                break
+            }
+        }
+        return (idx - 1).coerceAtLeast(0)
+    }
+
+    private fun parseXlsxToCsv(xlsxBytes: ByteArray): String {
+        var sharedStringsBytes: ByteArray? = null
+        var sheetBytes: ByteArray? = null
+
+        ZipInputStream(ByteArrayInputStream(xlsxBytes)).use { zis ->
+            while (true) {
+                val entry = zis.nextEntry ?: break
+                val name = entry.name.lowercase()
+                if (name == "xl/sharedstrings.xml") {
+                    sharedStringsBytes = zis.readBytes()
+                } else if (name == "xl/worksheets/sheet1.xml" || (sheetBytes == null && name.startsWith("xl/worksheets/sheet") && name.endsWith(".xml"))) {
+                    sheetBytes = zis.readBytes()
+                }
+                zis.closeEntry()
+            }
+        }
+
+        val sBytes = sheetBytes ?: throw IllegalStateException("Excel 文件中未找到工作表")
+
+        val sharedStrings = ArrayList<String>()
+        sharedStringsBytes?.let { ssBytes ->
+            val parser = Xml.newPullParser()
+            parser.setInput(ByteArrayInputStream(ssBytes), "UTF-8")
+            var inSi = false
+            var inT = false
+            val sb = StringBuilder()
+            var event = parser.eventType
+            while (event != XmlPullParser.END_DOCUMENT) {
+                when (event) {
+                    XmlPullParser.START_TAG -> {
+                        if (parser.name == "si") {
+                            inSi = true
+                            sb.setLength(0)
+                        } else if (inSi && parser.name == "t") {
+                            inT = true
+                        }
+                    }
+                    XmlPullParser.TEXT -> {
+                        if (inSi && inT) sb.append(parser.text ?: "")
+                    }
+                    XmlPullParser.END_TAG -> {
+                        if (parser.name == "t") {
+                            inT = false
+                        } else if (parser.name == "si") {
+                            sharedStrings.add(sb.toString())
+                            inSi = false
+                        }
+                    }
+                }
+                event = parser.next()
+            }
+        }
+
+        val lines = ArrayList<String>()
+        val parser = Xml.newPullParser()
+        parser.setInput(ByteArrayInputStream(sBytes), "UTF-8")
+        var currentRow = HashMap<Int, String>()
+        var maxCol = -1
+        var currentColIdx = 0
+        var cellType = ""
+        var inVal = false
+        var inInlineT = false
+        val valBuf = StringBuilder()
+
+        var event = parser.eventType
+        while (event != XmlPullParser.END_DOCUMENT) {
+            when (event) {
+                XmlPullParser.START_TAG -> {
+                    when (parser.name) {
+                        "row" -> {
+                            currentRow = HashMap()
+                            maxCol = -1
+                            currentColIdx = 0
+                        }
+                        "c" -> {
+                            val ref = parser.getAttributeValue(null, "r")
+                            currentColIdx = if (!ref.isNullOrEmpty()) colRefToIndex(ref) else currentColIdx
+                            cellType = parser.getAttributeValue(null, "t") ?: ""
+                            valBuf.setLength(0)
+                        }
+                        "v" -> inVal = true
+                        "t" -> if (cellType == "inlineStr") inInlineT = true
+                    }
+                }
+                XmlPullParser.TEXT -> {
+                    if (inVal || inInlineT) valBuf.append(parser.text ?: "")
+                }
+                XmlPullParser.END_TAG -> {
+                    when (parser.name) {
+                        "v" -> inVal = false
+                        "t" -> inInlineT = false
+                        "c" -> {
+                            val raw = valBuf.toString().trim()
+                            var value = when (cellType) {
+                                "s" -> raw.toIntOrNull()?.let { sharedStrings.getOrNull(it) } ?: raw
+                                else -> raw
+                            }
+                            // Convert Excel serial date in first column if numeric (e.g. 46364.5 -> 2026-12-08)
+                            if (currentColIdx == 0 && cellType.isEmpty()) {
+                                val num = value.toDoubleOrNull()
+                                if (num != null && num > 40000.0 && num < 65000.0) {
+                                    value = LocalDate.of(1899, 12, 30).plusDays(num.toLong()).toString()
+                                }
+                            }
+                            currentRow[currentColIdx] = value
+                            if (currentColIdx > maxCol) maxCol = currentColIdx
+                            currentColIdx++
+                        }
+                        "row" -> {
+                            if (maxCol >= 0) {
+                                val cols = (0..maxCol).map { c ->
+                                    val cell = (currentRow[c] ?: "").replace("\"", "\"\"")
+                                    "\"$cell\""
+                                }
+                                lines.add(cols.joinToString(","))
+                            }
+                        }
+                    }
+                }
+            }
+            event = parser.next()
+        }
+        return lines.joinToString("\n")
+    }
+
     private fun checkNotificationAccess(): Boolean {
         val enabled = Settings.Secure.getString(contentResolver, "enabled_notification_listeners") ?: return false
         return enabled.contains(packageName)
@@ -200,8 +402,7 @@ class MainActivity : AppCompatActivity() {
     private fun launchApkInstaller(apkFile: File) {
         if (!packageManager.canRequestPackageInstalls()) {
             Toast.makeText(this, "请先允许「月度记账本」安装更新包，再返回重试", Toast.LENGTH_LONG).show()
-            val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))
-            startActivity(intent)
+            startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
             return
         }
         val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", apkFile)
@@ -222,6 +423,21 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun pickBillFile() {
+            runOnUiThread {
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                }
+                try {
+                    billPickerLauncher.launch(intent)
+                } catch (_: Exception) {
+                    Toast.makeText(this@MainActivity, "无法打开文件选择器", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        @JavascriptInterface
         fun showToast(message: String) {
             runOnUiThread { Toast.makeText(this@MainActivity, message, Toast.LENGTH_SHORT).show() }
         }
@@ -234,6 +450,18 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun getAppVersionName(): String = BuildConfig.VERSION_NAME
+
+        @JavascriptInterface
+        fun setDarkMode(isDark: Boolean) {
+            runOnUiThread {
+                val bg = Color.parseColor(if (isDark) "#060913" else "#F3F2ED")
+                rootLayout.setBackgroundColor(bg)
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = !isDark
+                    isAppearanceLightNavigationBars = !isDark
+                }
+            }
+        }
 
         @JavascriptInterface
         fun isNotificationListenerEnabled(): Boolean = checkNotificationAccess()
@@ -301,7 +529,7 @@ class MainActivity : AppCompatActivity() {
                         payload.put("downloadUrl", apkUrl)
                     }
                     conn.disconnect()
-                } catch (e: Exception) {
+                } catch (_: Exception) {
                     payload.put("error", "检查更新失败，请检查网络连接")
                 }
                 val jsArg = JSONObject.quote(payload.toString())

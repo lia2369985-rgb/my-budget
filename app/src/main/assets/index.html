@@ -334,6 +334,8 @@
   body.dark .nav-add-btn { background: linear-gradient(135deg, #2DD4BF 0%, #0D9488 100%); color: #042F2E; }
 
   .modal-backdrop { position: fixed; inset: 0; background: rgba(6, 9, 19, 0.56); backdrop-filter: blur(6px); z-index: 50; display: none; align-items: flex-end; justify-content: center; }
+    .modal-backdrop.center-modal { align-items: center; padding: 16px; }
+  .modal-backdrop.center-modal .sheet { border-radius: 26px; max-height: 82vh; }
   .modal-backdrop.open { display: flex; }
   .sheet {
     background: var(--card-solid); color: var(--text); width: 100%; max-width: 520px;
@@ -633,7 +635,7 @@
         </div>
       </div>
       <div class="tools-grid">
-        <button type="button" class="tool-btn" id="importCsvBtn"><span class="ico" data-svg="upload"></span><span>导入微信/支付宝 CSV</span></button>
+        <button type="button" class="tool-btn" id="importCsvBtn"><span class="ico" data-svg="upload"></span><span>导入微信/支付宝 (XLSX/CSV)</span></button>
         <button type="button" class="tool-btn" id="exportCsvBtn"><span class="ico" data-svg="download"></span><span>导出本月 CSV</span></button>
         <button type="button" class="tool-btn" id="exportJsonBtn"><span class="ico" data-svg="backup"></span><span>导出完整备份</span></button>
         <button type="button" class="tool-btn" id="importJsonBtn"><span class="ico" data-svg="restore"></span><span>恢复 JSON 备份</span></button>
@@ -718,7 +720,7 @@
 </div>
 
 <!-- Budget Modal -->
-<div class="modal-backdrop" id="budgetModal">
+<div class="modal-backdrop center-modal" id="budgetModal">
   <div class="sheet">
     <div class="sheet-handle"></div>
     <div class="sheet-header">
@@ -736,7 +738,7 @@
 </div>
 
 <!-- Add Custom Category Modal -->
-<div class="modal-backdrop" id="catModal">
+<div class="modal-backdrop center-modal" id="catModal">
   <div class="sheet">
     <div class="sheet-handle"></div>
     <div class="sheet-header">
@@ -758,7 +760,7 @@
 </div>
 
 <!-- Add Recurring Bill Modal -->
-<div class="modal-backdrop" id="recModal">
+<div class="modal-backdrop center-modal" id="recModal">
   <div class="sheet">
     <div class="sheet-handle"></div>
     <div class="sheet-header">
@@ -784,7 +786,7 @@
 </div>
 
 <!-- Confirm Clear Modal -->
-<div class="modal-backdrop" id="clearModal">
+<div class="modal-backdrop center-modal" id="clearModal">
   <div class="sheet">
     <div class="sheet-handle"></div>
     <div class="sheet-header">
@@ -803,7 +805,7 @@
 
 
 <!-- In-App Update Available Modal -->
-<div class="modal-backdrop" id="updateModal">
+<div class="modal-backdrop center-modal" id="updateModal">
   <div class="sheet">
     <div class="sheet-handle"></div>
     <div class="sheet-header">
@@ -1317,6 +1319,7 @@
   function applyTheme() {
     document.body.classList.toggle("dark", state.darkMode);
     document.getElementById("themeToggleBtn").innerHTML = svgIcon(state.darkMode ? "sun" : "moon", 18);
+    if (window.AndroidBridge && window.AndroidBridge.setDarkMode) { window.AndroidBridge.setDarkMode(Boolean(state.darkMode)); }
   }
 
   function switchTab(tab) {
@@ -1902,7 +1905,14 @@
     downloadFile(`月度账单_${getMonthKey(viewYear, viewMonth)}.csv`, "\uFEFF日期,类型,分类,金额,备注\n" + rows.join("\n"), "text/csv;charset=utf-8");
   });
   document.getElementById("exportJsonBtn").addEventListener("click", () => downloadFile(`月度记账本_备份_${todayStr()}.json`, JSON.stringify(state, null, 2), "application/json;charset=utf-8"));
-  document.getElementById("importCsvBtn").addEventListener("click", () => document.getElementById("csvFileInput").click());
+  window.onNativeBillFileLoaded = function (csvText) { importCsvText(String(csvText || "")); };
+  document.getElementById("importCsvBtn").addEventListener("click", () => {
+    if (window.AndroidBridge && window.AndroidBridge.pickBillFile) {
+      window.AndroidBridge.pickBillFile();
+    } else {
+      document.getElementById("csvFileInput").click();
+    }
+  });
   document.getElementById("csvFileInput").addEventListener("change", e => { const f = e.target.files[0]; if (!f) return; const r = new FileReader(); r.onload = () => importCsvText(String(r.result || "")); r.readAsText(f, "UTF-8"); e.target.value = ""; });
   document.getElementById("importJsonBtn").addEventListener("click", () => document.getElementById("jsonFileInput").click());
   document.getElementById("jsonFileInput").addEventListener("change", e => {
@@ -1926,8 +1936,9 @@
       verEl.textContent = "v" + window.AndroidBridge.getAppVersionName();
     }
     const repoInput = document.getElementById("updateRepoInput");
-    let savedRepo = "";
-    try { savedRepo = localStorage.getItem(UPDATE_REPO_KEY) || ""; } catch (e) {}
+    const DEFAULT_UPDATE_REPO = "lia2369985-rgb/my-budget";
+    let savedRepo = DEFAULT_UPDATE_REPO;
+    try { savedRepo = localStorage.getItem(UPDATE_REPO_KEY) || DEFAULT_UPDATE_REPO; } catch (e) {}
     if (repoInput) repoInput.value = savedRepo;
 
     const checkBtn = document.getElementById("checkUpdateBtn");
