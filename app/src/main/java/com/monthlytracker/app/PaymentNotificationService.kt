@@ -250,14 +250,42 @@ class PaymentNotificationService : NotificationListenerService() {
             }
         }
 
+        const val KEY_SEEN_KEYS = "seen_record_keys"
+
+        fun hasSeenPersistentKey(context: Context, key: String): Boolean {
+            if (key.isBlank()) return false
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val arr = try { JSONArray(prefs.getString(KEY_SEEN_KEYS, "[]") ?: "[]") } catch (_: Exception) { JSONArray() }
+            for (i in 0 until arr.length()) {
+                if (arr.optString(i) == key) return true
+            }
+            return false
+        }
+
+        fun markSeenPersistentKey(context: Context, key: String) {
+            if (key.isBlank()) return
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val arr = try { JSONArray(prefs.getString(KEY_SEEN_KEYS, "[]") ?: "[]") } catch (_: Exception) { JSONArray() }
+            arr.put(key)
+            val trimmed = JSONArray()
+            val start = (arr.length() - 120).coerceAtLeast(0)
+            for (i in start until arr.length()) trimmed.put(arr.getString(i))
+            prefs.edit().putString(KEY_SEEN_KEYS, trimmed.toString()).apply()
+        }
+
         fun buildAndEnqueueRecord(
             context: Context,
             sourceLabel: String,
             txType: String,
             amount: Double,
             rawText: String,
-            counterpartyHint: String
+            counterpartyHint: String,
+            customDateStr: String? = null,
+            persistentKey: String? = null,
+            hasExactDate: Boolean = false,
+            bypassShortDedup: Boolean = false
         ): JSONObject? {
+            if (!persistentKey.isNullOrBlank() && hasSeenPersistentKey(context, persistentKey)) return null
             if (amount <= 0.0 || amount > 10_000_000.0) return null
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val persona = prefs.getString(KEY_PERSONA, "student") ?: "student"
@@ -277,7 +305,7 @@ class PaymentNotificationService : NotificationListenerService() {
 
             val cleanHint = counterpartyHint.trim().ifEmpty { rawText.replace("微信支付", "").replace("支付宝", "").trim() }.take(28)
             val note = if (isSelfTransfer) "[内部互转] $cleanHint" else "[$sourceLabel] $cleanHint"
-            val dateStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+            val dateStr = if (!customDateStr.isNullOrBlank()) customDateStr else SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
 
             val obj = JSONObject().apply {
                 put("id", "auto_${System.currentTimeMillis()}_${(100..999).random()}")
@@ -287,17 +315,22 @@ class PaymentNotificationService : NotificationListenerService() {
                 put("category", category)
                 put("note", note)
                 put("isInternalTransfer", isSelfTransfer)
+                put("hasExactDate", hasExactDate)
                 put("createdAt", System.currentTimeMillis())
                 put("source", sourceLabel)
             }
-            return if (enqueueExpense(context, obj)) obj else null
+            val ok = enqueueExpense(context, obj, bypassShortDedup)
+            if (ok && !persistentKey.isNullOrBlank()) {
+                markSeenPersistentKey(context, persistentKey)
+            }
+            return if (ok) obj else null
         }
 
-        fun enqueueExpense(context: Context, expense: JSONObject): Boolean {
+        fun enqueueExpense(context: Context, expense: JSONObject, bypassShortDedup: Boolean = false): Boolean {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val now = System.currentTimeMillis()
             val dedupKey = "${expense.optString("type")}|${String.format(Locale.US, "%.2f", expense.optDouble("amount"))}"
-            if (dedupKey == prefs.getString(KEY_LAST_DEDUP, null) && (now - prefs.getLong(KEY_LAST_DEDUP_TIME, 0L)) < 180_000L) {
+            if (!bypassShortDedup && dedupKey == prefs.getString(KEY_LAST_DEDUP, null) && (now - prefs.getLong(KEY_LAST_DEDUP_TIME, 0L)) < 180_000L) {
                 return false
             }
             val arr = try { JSONArray(prefs.getString(KEY_PENDING_JSON, "[]") ?: "[]") } catch (_: Exception) { JSONArray() }

@@ -595,7 +595,8 @@
         <summary><span>后台防清理与无障碍开启提示</span><span>▾</span></summary>
         <div style="margin-top:8px;">
           <button type="button" class="tool-btn" id="openBatteryBtn" style="width:100%;margin-bottom:6px;">允许后台防清理（忽略电池优化）</button>
-          <div class="manage-sub" style="line-height:1.6;">开启「无障碍读屏」后，打开微信收款页、转账成功页或账单详情页即可自动抓取金额与对方备注（仅本地识别、不读密码）。若安卓 13+ 开关灰显，请先在手机「应用信息 → 右上角三点」点“允许受限制的设置”。</div>
+          <div class="manage-sub" style="line-height:1.6;">开启「无障碍读屏」后，打开微信收款页、退款页、转账成功页或账单详情页即可自动抓取金额与对方备注（仅本地识别、不读密码）。</div>
+          <div id="accDebugLogBox" class="manage-sub" style="margin-top:6px;padding:6px 8px;border-radius:10px;background:var(--card-soft);white-space:pre-line;display:none;"></div>
         </div>
       </details>
     </div>
@@ -1442,20 +1443,49 @@
       const raw = window.AndroidBridge.consumePendingAutoExpenses();
       const items = JSON.parse(raw || "[]");
       if (Array.isArray(items) && items.length > 0) {
+        let addedCount = 0;
+        let fixedCount = 0;
+        const today = todayStr();
         items.forEach(item => {
+          const txType = item.type === "income" ? "income" : "expense";
+          const amt = Number(item.amount || 0);
+          const itemDate = item.date || today;
+          const exact = Boolean(item.hasExactDate);
+
+          if (exact) {
+            // Check if a recent auto-entry with same type & amount was recorded today without exact date -> update its date in-place!
+            const matchIdx = state.transactions.findIndex(t =>
+              t && String(t.id || "").startsWith("auto_") &&
+              (t.type || "expense") === txType &&
+              Math.abs(Number(t.amount) - amt) < 0.001 &&
+              !t.hasExactDate &&
+              (t.date === today || Math.abs(Date.now() - (t.createdAt || 0)) < 24 * 3600 * 1000)
+            );
+            if (matchIdx >= 0) {
+              state.transactions[matchIdx].date = itemDate;
+              state.transactions[matchIdx].hasExactDate = true;
+              fixedCount++;
+              return;
+            }
+          }
+
           state.transactions.push({
             id: item.id || `auto_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-            type: item.type === "income" ? "income" : "expense",
-            date: item.date || todayStr(),
-            amount: Number(item.amount || 0),
-            category: item.category || (item.type === "income" ? "other_inc" : "other"),
+            type: txType,
+            date: itemDate,
+            amount: amt,
+            category: item.category || (txType === "income" ? "other_inc" : "other"),
             note: item.note || "自动记账",
             isInternalTransfer: Boolean(item.isInternalTransfer),
+            hasExactDate: exact,
             createdAt: item.createdAt || Date.now()
           });
+          addedCount++;
         });
         saveState(); render();
-        showToast(`已自动同步 ${items.length} 笔收支记录`);
+        if (fixedCount > 0 && addedCount > 0) showToast(`已同步 ${addedCount} 笔，并自动修正 ${fixedCount} 笔真实日期`);
+        else if (fixedCount > 0) showToast(`已按金额自动修正 ${fixedCount} 笔账单的真实日期`);
+        else if (addedCount > 0) showToast(`已自动同步 ${addedCount} 笔收支记录`);
       }
     } catch (e) {}
   };
@@ -2044,6 +2074,16 @@
     } else {
       badge.textContent = "未开启 · 点击授权";
       badge.className = "smart-badge warn";
+    }
+    const logBox = document.getElementById("accDebugLogBox");
+    if (logBox && window.AndroidBridge && window.AndroidBridge.getAccessibilityDebugLogs) {
+      try {
+        const logs = JSON.parse(window.AndroidBridge.getAccessibilityDebugLogs() || "[]");
+        if (Array.isArray(logs) && logs.length) {
+          logBox.style.display = "block";
+          logBox.textContent = "最近读屏记录：\n" + logs.join("\n");
+        }
+      } catch (e) {}
     }
     const ab = document.getElementById("openAccBtn");
     if (ab) ab.textContent = accOn ? "无障碍读屏（已开启）" : "无障碍读屏（微信转账）";
