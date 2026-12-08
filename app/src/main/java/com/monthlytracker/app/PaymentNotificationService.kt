@@ -40,7 +40,7 @@ class PaymentNotificationService : NotificationListenerService() {
         )
 
         fun parseNotification(context: Context, pkg: String, title: String, content: String): JSONObject? {
-            val fullText = "$title $content".replace("\s+".toRegex(), " ").trim()
+            val fullText = "$title $content".replace(Regex("""\s+"""), " ").trim()
             if (fullText.isEmpty() || IGNORE_KEYWORDS.any { fullText.contains(it) }) return null
 
             val isIncome = INCOME_KEYWORDS.any { fullText.contains(it) } &&
@@ -82,13 +82,16 @@ class PaymentNotificationService : NotificationListenerService() {
         }
 
         private fun extractAmount(text: String): Double? {
-            val cleaned = text.replace("(?:可用)?余额[：:为人民币¥￥\s]*[0-9,]+(?:\.[0-9]{1,2})?元?".toRegex(), " ")
+            val cleaned = text.replace(
+                Regex("""(?:可用)?余额[：:为人民币¥￥\s]*[0-9,]+(?:\.[0-9]{1,2})?元?"""),
+                " "
+            )
             val patterns = listOf(
-                "(?:收款|收到|到账|入账|转入|收入|发薪|工资|退款|理赔|提取|支付|付款|支出|消费|扣款|转出|刷卡|实付|金额)[^0-9¥￥]{0,8}[¥￥]?(?:人民币|RMB)?\s*([0-9,]+(?:\.[0-9]{1,2})?)".toRegex(),
-                "[¥￥]\s*([0-9,]+(?:\.[0-9]{1,2})?)".toRegex(),
-                "(?:人民币|RMB)\s*([0-9,]+(?:\.[0-9]{1,2})?)".toRegex(),
-                "([0-9,]+\.[0-9]{1,2})\s*元".toRegex(),
-                "([0-9,]+)\s*元".toRegex()
+                Regex("""(?:收款|收到|到账|入账|转入|收入|发薪|工资|退款|理赔|提取|支付|付款|支出|消费|扣款|转出|刷卡|实付|金额)[^0-9¥￥]{0,8}[¥￥]?(?:人民币|RMB)?\s*([0-9,]+(?:\.[0-9]{1,2})?)"""),
+                Regex("""[¥￥]\s*([0-9,]+(?:\.[0-9]{1,2})?)"""),
+                Regex("""(?:人民币|RMB)\s*([0-9,]+(?:\.[0-9]{1,2})?)"""),
+                Regex("""([0-9,]+\.[0-9]{1,2})\s*元"""),
+                Regex("""([0-9,]+)\s*元""")
             )
             for (p in patterns) {
                 val m = p.find(cleaned)
