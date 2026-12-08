@@ -8,6 +8,7 @@ import android.service.notification.StatusBarNotification
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
@@ -17,6 +18,8 @@ class PaymentNotificationService : NotificationListenerService() {
         const val PREFS_NAME = "auto_expense_store"
         const val KEY_PENDING_JSON = "pending_expenses"
         const val KEY_PERSONA = "active_persona"
+        const val KEY_MERCHANT_RULES = "merchant_rules_json"
+        const val KEY_SELF_ALIASES = "self_aliases_json"
         const val KEY_LAST_DEDUP = "last_dedup_key"
         const val KEY_LAST_DEDUP_TIME = "last_dedup_time"
         const val ACTION_NEW_EXPENSE = "com.monthlytracker.app.NEW_EXPENSE"
@@ -25,14 +28,15 @@ class PaymentNotificationService : NotificationListenerService() {
         private const val ALIPAY_PKG = "com.eg.android.AlipayGphone"
         private val SMS_PKG_HINTS = listOf("mms", "messaging", "sms", "telephony", "contacts")
 
-        private val IGNORE_KEYWORDS = listOf("验证码", "动态码", "校验码", "还款提醒", "账单已出")
+        private val IGNORE_KEYWORDS = listOf("验证码", "动态码", "校验码", "还款提醒", "账单已出", "转账过期未收")
         private val INCOME_KEYWORDS = listOf(
             "收款", "收到", "到账", "转入", "入账", "代发工资", "发薪", "奖学金", "助学金",
             "退税", "报销", "返现", "收益", "向你转账", "收入", "提现成功", "红包已存入",
-            "被试费", "尾款", "退款", "退货", "运费险", "公积金提取", "理赔", "分成"
+            "被试费", "尾款", "退款", "退货", "运费险", "公积金提取", "理赔", "分成", "对方已退还"
         )
         private val EXPENSE_KEYWORDS = listOf(
-            "支付", "付款", "支出", "消费", "扣款", "转出", "刷卡", "花呗", "快捷支付", "网上支付"
+            "支付", "付款", "支出", "消费", "扣款", "转出", "刷卡", "花呗", "快捷支付", "网上支付",
+            "转账", "零钱转账", "微信转账", "发出红包", "亲属卡"
         )
         private val BANK_KEYWORDS = listOf(
             "银行", "信用卡", "借记卡", "储蓄卡", "尾号", "银联", "云闪付", "工行", "建行",
@@ -43,8 +47,8 @@ class PaymentNotificationService : NotificationListenerService() {
             val fullText = "$title $content".replace(Regex("""\s+"""), " ").trim()
             if (fullText.isEmpty() || IGNORE_KEYWORDS.any { fullText.contains(it) }) return null
 
-            val isIncome = INCOME_KEYWORDS.any { fullText.contains(it) } &&
-                !Regex("已支付|付款成功|向.*付款|快捷支付支出|消费人民币|扣款").containsMatchIn(fullText)
+            val isExplicitExpense = Regex("已支付|付款成功|向.*付款|向.*转账|转账给|快捷支付支出|消费人民币|扣款|发出红包").containsMatchIn(fullText)
+            val isIncome = INCOME_KEYWORDS.any { fullText.contains(it) } && !isExplicitExpense
             val isExpense = EXPENSE_KEYWORDS.any { fullText.contains(it) }
             if (!isIncome && !isExpense) return null
 
@@ -64,9 +68,22 @@ class PaymentNotificationService : NotificationListenerService() {
 
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val persona = prefs.getString(KEY_PERSONA, "student") ?: "student"
+            val rulesJson = prefs.getString(KEY_MERCHANT_RULES, "{}") ?: "{}"
+            val aliasesJson = prefs.getString(KEY_SELF_ALIASES, "[]") ?: "[]"
+
+            val isTransferText = Regex("转账|红包|转入|转出").containsMatchIn(fullText)
+            val isSelfTransfer = isTransferText && matchesSelfAlias(fullText, aliasesJson)
+
             val txType = if (isIncome) "income" else "expense"
-            val category = if (isIncome) guessIncomeCategory(fullText, persona) else guessExpenseCategory(fullText, persona)
-            val note = "[$sourceLabel] ${fullText.replace("微信支付", "").replace("支付宝", "").trim().take(30)}"
+            val learnedCat = matchLearnedMerchant(fullText, txType, rulesJson)
+            val category = learnedCat ?: if (isIncome) {
+                guessIncomeCategory(fullText, persona)
+            } else {
+                guessExpenseCategory(fullText, persona, amount)
+            }
+
+            val cleanBody = fullText.replace("微信支付", "").replace("支付宝", "").trim().take(30)
+            val note = if (isSelfTransfer) "[内部互转] $cleanBody" else "[$sourceLabel] $cleanBody"
             val dateStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
 
             return JSONObject().apply {
@@ -76,18 +93,54 @@ class PaymentNotificationService : NotificationListenerService() {
                 put("amount", String.format(Locale.US, "%.2f", amount).toDouble())
                 put("category", category)
                 put("note", note)
+                put("isInternalTransfer", isSelfTransfer)
                 put("createdAt", System.currentTimeMillis())
                 put("source", sourceLabel)
             }
         }
 
+        private fun matchesSelfAlias(fullText: String, aliasesJson: String): Boolean {
+            return try {
+                val arr = JSONArray(aliasesJson)
+                val lower = fullText.lowercase(Locale.ROOT)
+                for (i in 0 until arr.length()) {
+                    val alias = arr.optString(i, "").trim().lowercase(Locale.ROOT)
+                    if (alias.isNotEmpty() && lower.contains(alias)) return true
+                }
+                false
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        private fun matchLearnedMerchant(fullText: String, txType: String, rulesJson: String): String? {
+            return try {
+                val obj = JSONObject(rulesJson)
+                val lower = fullText.lowercase(Locale.ROOT)
+                var bestKey = ""
+                var bestCat: String? = null
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val rule = obj.optJSONObject(k) ?: continue
+                    val ruleType = rule.optString("type", "expense")
+                    if (ruleType != txType) continue
+                    val lk = k.trim().lowercase(Locale.ROOT)
+                    if (lk.length >= 2 && lower.contains(lk) && lk.length > bestKey.length) {
+                        bestKey = lk
+                        bestCat = rule.optString("category", "")
+                    }
+                }
+                if (bestCat.isNullOrBlank()) null else bestCat
+            } catch (_: Exception) {
+                null
+            }
+        }
+
         private fun extractAmount(text: String): Double? {
-            val cleaned = text.replace(
-                Regex("""(?:可用)?余额[：:为人民币¥￥\s]*[0-9,]+(?:\.[0-9]{1,2})?元?"""),
-                " "
-            )
+            val cleaned = text.replace(Regex("""(?:可用)?余额[：:为人民币¥￥\s]*[0-9,]+(?:\.[0-9]{1,2})?元?"""), " ")
             val patterns = listOf(
-                Regex("""(?:收款|收到|到账|入账|转入|收入|发薪|工资|退款|理赔|提取|支付|付款|支出|消费|扣款|转出|刷卡|实付|金额)[^0-9¥￥]{0,8}[¥￥]?(?:人民币|RMB)?\s*([0-9,]+(?:\.[0-9]{1,2})?)"""),
+                Regex("""(?:收款|收到|到账|入账|转入|收入|发薪|工资|退款|理赔|提取|支付|付款|支出|消费|扣款|转出|刷卡|实付|金额|转账)[^0-9¥￥]{0,8}[¥￥]?(?:人民币|RMB)?\s*([0-9,]+(?:\.[0-9]{1,2})?)"""),
                 Regex("""[¥￥]\s*([0-9,]+(?:\.[0-9]{1,2})?)"""),
                 Regex("""(?:人民币|RMB)\s*([0-9,]+(?:\.[0-9]{1,2})?)"""),
                 Regex("""([0-9,]+\.[0-9]{1,2})\s*元"""),
@@ -103,34 +156,44 @@ class PaymentNotificationService : NotificationListenerService() {
             return null
         }
 
-        private fun guessExpenseCategory(text: String, persona: String): String {
+        private fun guessExpenseCategory(text: String, persona: String, amount: Double): String {
             val s = text.lowercase(Locale.ROOT)
-            return when {
+            val matched = when {
                 Regex("openai|chatgpt|gpt|claude|anthropic|gemini|cursor|midjourney|deepseek|kimi|豆包|通义|perplexity|copilot|gpu|算力|api|ai会员|ai订阅").containsMatchIn(s) -> "ai"
-                Regex("咖啡|奶茶|星巴克|瑞幸|luckin|库迪|霸王茶姬|喜茶|奈雪|蜜雪冰城|零食|甜品").containsMatchIn(s) -> "drink"
+                Regex("咖啡|奶茶|星巴克|瑞幸|luckin|库迪|霸王茶姬|喜茶|奈雪|蜜雪|古茗|茶百道|沪上阿姨|益禾堂|书亦|零食|甜品").containsMatchIn(s) -> "drink"
                 persona == "student" && Regex("教材|书|打印|考证|四六级|考研|网课|论文|资料|文具").containsMatchIn(s) -> "study"
                 persona == "student" && Regex("约会|情侣|花束|纪念日").containsMatchIn(s) -> "love"
                 persona == "freelance" && Regex("云服务|阿里云|腾讯云|vercel|域名|服务器|notion|figma").containsMatchIn(s) -> "cloud"
                 persona == "freelance" && Regex("社保|医保|个税|税费").containsMatchIn(s) -> "tax_ins"
                 Regex("盒马|山姆|超市|生鲜|水果|便利店|洗衣液|抽纸|日用").containsMatchIn(s) -> "grocery"
-                Regex("食堂|餐|饭|面|外卖|美团|饿了么|肯德基|麦当劳|烧烤|火锅|麻辣烫|饺子").containsMatchIn(s) -> "food"
+                Regex("食堂|食|餐|饭|面|厨|味|斋|轩|阁|馆|楼|坊|堂|粥|粉|米线|螺蛳粉|饺|馄饨|抄手|煲|烤|炸鸡|汉堡|披萨|沙县|麻辣|冒菜|干锅|盖浇|拌饭|外卖|美团|饿了么|肯德基|麦当劳|塔斯汀|华莱士|袁记|杨国福|张亮|火锅|汤包|煎饼").containsMatchIn(s) -> "food"
                 Regex("地铁|公交|打车|滴滴|高德|高铁|火车|12306|机票|单车|出行").containsMatchIn(s) -> "transport"
                 Regex("淘宝|京东|拼多多|天猫|抖音|衣服|外套|卫衣|鞋|护肤|化妆|购物").containsMatchIn(s) -> "shopping"
                 Regex("房租|房贷|水费|电费|燃气|物业|宽带|话费").containsMatchIn(s) -> if (persona == "student") "grocery" else "housing"
                 Regex("电影|游戏|steam|旅游|酒店|门票|ktv|健身").containsMatchIn(s) -> "fun"
                 Regex("医院|药店|诊所|体检|牙科").containsMatchIn(s) -> if (persona == "worker") "health" else "other"
                 Regex("红包|转账|礼物|聚餐|室友|请客|生日").containsMatchIn(s) -> "social"
-                else -> "other"
+                else -> ""
             }
+            if (matched.isNotEmpty()) return matched
+
+            // Meal-time fallback for small campus dining payments
+            val cal = Calendar.getInstance()
+            val mins = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+            val isMealTime = (mins in (10 * 60 + 45)..(13 * 60 + 45)) ||
+                (mins in (16 * 60 + 45)..(19 * 60 + 45)) ||
+                (mins in (21 * 60 + 30)..(23 * 60 + 45))
+            if (isMealTime && amount in 2.0..50.0) return "food"
+            return "other"
         }
 
         private fun guessIncomeCategory(text: String, persona: String): String {
             val s = text.lowercase(Locale.ROOT)
-            if (Regex("退款|退货|退回|运费险|撤销交易").containsMatchIn(s)) return "refund_back"
+            if (Regex("退款|退货|退回|运费险|撤销交易|退还").containsMatchIn(s)) return "refund_back"
             if (Regex("助学贷|借款|借钱|贷款|花呗借呗|周转").containsMatchIn(s)) return "loan_in"
             return when (persona) {
                 "student" -> when {
-                    Regex("生活费|爸|妈|父母|家长|亲情卡|零花钱").containsMatchIn(s) -> "allowance"
+                    Regex("生活费|爸|妈|父母|家长|家人|老爸|老妈|爹|娘|母上|父上|亲情卡|零花钱").containsMatchIn(s) -> "allowance"
                     Regex("奖学金|助学金|困难补助|励志|学校财务|资助").containsMatchIn(s) -> "scholarship"
                     Regex("小红书|b站|抖音|公众号|流量主|商单|接广|创作激励|卖笔记|自媒体").containsMatchIn(s) -> "creator"
                     Regex("陪玩|代练|代打|皮肤|游戏号|虚拟").containsMatchIn(s) -> "game_gig"
@@ -198,7 +261,12 @@ class PaymentNotificationService : NotificationListenerService() {
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
         val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString().orEmpty()
-        val body = if (bigText.length > text.length) bigText else text
+        val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString().orEmpty()
+        val ticker = sbn.notification?.tickerText?.toString().orEmpty()
+        val body = listOf(bigText, text, subText, ticker)
+            .filter { it.isNotBlank() }
+            .distinct()
+            .joinToString(" ")
         val parsed = parseNotification(applicationContext, pkg, title, body) ?: return
         enqueueExpense(applicationContext, parsed)
     }

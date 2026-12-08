@@ -390,6 +390,9 @@
   }
   .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
   .hidden-file { display: none; }
+  .clean-details { margin-top: 8px; border-top: 1px solid var(--border); padding-top: 8px; }
+  .clean-details summary { font-size: 12px; color: var(--text-sub); font-weight: 600; cursor: pointer; list-style: none; display: flex; align-items: center; justify-content: space-between; padding: 4px 2px; }
+  .clean-details summary::-webkit-details-marker { display: none; }
 </style>
 </head>
 <body>
@@ -591,18 +594,44 @@
           <div class="card-sub">支持自动区分支出、真实收入与退款/周转，粘贴任意通知测试</div>
         </div>
       </div>
-      <div class="live-parse-row">
-        <input type="text" class="live-parse-input" id="customSmsInput" placeholder="粘贴任意收付款/退款短信，如：淘宝退款到账89元 或 小红书接广收款500元" />
+      <div class="live-parse-row" style="margin-bottom:0;">
+        <input type="text" class="live-parse-input" id="customSmsInput" placeholder="粘贴任意收付款/退款短信测试识别" />
         <button type="button" class="mini-primary-btn" id="runCustomParseBtn">立即识别</button>
       </div>
-      <div class="tools-grid">
-        <button type="button" class="tool-btn inc-sim" id="simIncAllowanceBtn"><span class="ico" data-svg="salary"></span><span>测试：生活费/工资</span></button>
-        <button type="button" class="tool-btn inc-sim" id="simIncScholarshipBtn"><span class="ico" data-svg="bonus"></span><span>测试：奖学金/公积金</span></button>
-        <button type="button" class="tool-btn inc-sim" id="simIncXianyuBtn"><span class="ico" data-svg="sparkle"></span><span>测试：自媒体/报销</span></button>
-        <button type="button" class="tool-btn inc-sim" id="simIncAABtn"><span class="ico" data-svg="refund"></span><span>测试：网购退款返还</span></button>
-        <button type="button" class="tool-btn" id="simAiBtn"><span class="ico" data-svg="ai"></span><span>测试：ChatGPT 扣款</span></button>
-        <button type="button" class="tool-btn" id="simCoffeeBtn"><span class="ico" data-svg="drink"></span><span>测试：瑞幸咖啡付款</span></button>
+      <details class="clean-details">
+        <summary><span>展开快捷测试样例</span><span>▾</span></summary>
+        <div class="tools-grid" style="margin-top:8px;">
+          <button type="button" class="tool-btn inc-sim" id="simIncAllowanceBtn"><span class="ico" data-svg="salary"></span><span>生活费/工资</span></button>
+          <button type="button" class="tool-btn inc-sim" id="simIncScholarshipBtn"><span class="ico" data-svg="bonus"></span><span>奖学金/公积金</span></button>
+          <button type="button" class="tool-btn inc-sim" id="simIncXianyuBtn"><span class="ico" data-svg="sparkle"></span><span>自媒体/报销</span></button>
+          <button type="button" class="tool-btn inc-sim" id="simIncAABtn"><span class="ico" data-svg="refund"></span><span>网购退款</span></button>
+          <button type="button" class="tool-btn" id="simAiBtn"><span class="ico" data-svg="ai"></span><span>ChatGPT 扣款</span></button>
+          <button type="button" class="tool-btn" id="simCoffeeBtn"><span class="ico" data-svg="drink"></span><span>瑞幸咖啡</span></button>
+        </div>
+      </details>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <div class="card-title">智能记忆与小号互转</div>
+          <div class="card-sub">导入账单或改过分类后自动记住，越用越准</div>
+        </div>
+        <span class="smart-badge on" id="merchantRuleCountBadge">已记忆 0 家</span>
       </div>
+      <div class="tools-grid">
+        <button type="button" class="tool-btn" id="smartOrganizeBtn" style="background:var(--primary);color:#fff;border-color:transparent;">一键训练并重算历史</button>
+        <button type="button" class="tool-btn" id="addMerchantRuleBtn">+ 教一条分类规则</button>
+      </div>
+      <details class="clean-details">
+        <summary><span>管理本人小号与已记住的商户</span><span>▾</span></summary>
+        <div class="live-parse-row" style="margin-top:10px;margin-bottom:8px;">
+          <input type="text" class="live-parse-input" id="selfAliasInput" placeholder="输入另一个号昵称，互转不计支出" />
+          <button type="button" class="mini-primary-btn" id="addSelfAliasBtn">添加小号</button>
+        </div>
+        <div class="manage-list" id="selfAliasList" style="margin-bottom:8px;"></div>
+        <div class="manage-list" id="merchantRuleList"></div>
+      </details>
     </div>
 
     <div class="card">
@@ -1108,11 +1137,16 @@
           darkMode: Boolean(parsed.darkMode),
           customCategories: Array.isArray(parsed.customCategories) ? parsed.customCategories : [],
           recurringBills: Array.isArray(parsed.recurringBills) ? parsed.recurringBills : [],
-          postedRecurring: parsed.postedRecurring && typeof parsed.postedRecurring === "object" ? parsed.postedRecurring : {}
+          postedRecurring: parsed.postedRecurring && typeof parsed.postedRecurring === "object" ? parsed.postedRecurring : {},
+          merchantRules: parsed.merchantRules && typeof parsed.merchantRules === "object" ? parsed.merchantRules : {},
+          selfAliases: Array.isArray(parsed.selfAliases) ? parsed.selfAliases : []
         };
       }
     } catch (e) {}
-    return buildInitialState("student", INIT_WITH_DEMO);
+    const init = buildInitialState("student", INIT_WITH_DEMO);
+    init.merchantRules = {};
+    init.selfAliases = [];
+    return init;
   }
 
   let state = loadState();
@@ -1120,11 +1154,22 @@
   let activeCategoryFilter = "all"; let searchQuery = ""; let editingTxId = null;
   let txModalType = "expense"; let selectedCatId = "food"; let selectedCustomIconKey = "sparkle"; let calcExpr = "";
 
+  function syncSmartRulesToNative() {
+    if (window.AndroidBridge && window.AndroidBridge.syncSmartRules) {
+      try {
+        window.AndroidBridge.syncSmartRules(
+          JSON.stringify(state.merchantRules || {}),
+          JSON.stringify(state.selfAliases || [])
+        );
+      } catch (e) {}
+    }
+  }
   function saveState() {
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
     if (window.AndroidBridge && window.AndroidBridge.setPersona) {
       try { window.AndroidBridge.setPersona(state.persona); } catch (e) {}
     }
+    syncSmartRulesToNative();
   }
   function getPersona() { return PERSONA_CONFIGS[state.persona] || PERSONA_CONFIGS.student; }
   function getExpenseCats() { return [...getPersona().expenseCats, ...state.customCategories]; }
@@ -1164,33 +1209,110 @@
     return state.transactions.filter(t => t.date && t.date.startsWith(prefix)).sort((a, b) => (b.date.localeCompare(a.date)) || (b.createdAt - a.createdAt));
   }
 
-  function guessExpenseCategoryDetailed(text) {
+  function extractMerchantKey(rawNote) {
+    let s = String(rawNote || "")
+      .replace(/\[(微信|支付宝|银行短信|固定账单|微信导入|支付宝导入|内部互转)\]/g, " ")
+      .replace(/^(微信支付|支付宝|银行短信)[：:\s]*/g, " ")
+      .replace(/(你向|向|给|来自|付款给|收款方|商户|消费|支付|付款|已支付|转账|发出红包|扫二维码付款给)/g, " ")
+      .replace(/[¥￥][0-9.,]+|[0-9.,]+元/g, " ")
+      .replace(/[\s\-_/|·•()（）【】\[\]:：,，。!！?？"'“”]+/g, " ")
+      .trim();
+    if (!s) return "";
+    const tokens = s.split(" ").filter(t => t.length >= 2 && !/^\d+$/.test(t) && !/^(无备注|自动记账|商户消费|二维码收款|零钱通|余额宝)$/.test(t));
+    if (!tokens.length) return "";
+    return tokens.sort((a, b) => b.length - a.length)[0].slice(0, 16);
+  }
+
+  function matchLearnedMerchant(text, txType) {
+    const rules = state.merchantRules || {};
+    const lower = String(text || "").toLowerCase();
+    let bestKey = "";
+    let bestCat = null;
+    Object.keys(rules).forEach(k => {
+      const r = rules[k];
+      if (!r || (r.type || "expense") !== txType) return;
+      const lk = k.trim().toLowerCase();
+      if (lk.length >= 2 && lower.includes(lk) && lk.length > bestKey.length) {
+        bestKey = lk;
+        bestCat = r.category;
+      }
+    });
+    return bestCat;
+  }
+
+  function learnMerchantRule(noteText, txType, catId, silentSync) {
+    if (!catId || catId === "other" || catId === "other_inc") return false;
+    const key = extractMerchantKey(noteText);
+    if (!key || key.length < 2) return false;
+    if (!state.merchantRules) state.merchantRules = {};
+    const prev = state.merchantRules[key];
+    const changed = !prev || prev.category !== catId || prev.type !== txType;
+    state.merchantRules[key] = {
+      category: catId,
+      type: txType,
+      hits: (prev && prev.hits ? prev.hits : 0) + 1,
+      updatedAt: Date.now()
+    };
+    if (!silentSync) syncSmartRulesToNative();
+    return changed;
+  }
+
+  function trainMerchantModelFromList(txList) {
+    let trained = 0;
+    (txList || []).forEach(t => {
+      if (!t || t.isInternalTransfer) return;
+      if (learnMerchantRule(t.note, t.type || "expense", t.category, true)) trained++;
+    });
+    if (trained > 0) syncSmartRulesToNative();
+    return trained;
+  }
+
+  function isSelfTransferText(text) {
+    const lower = String(text || "").toLowerCase();
+    if (!/转账|红包|转入|转出/.test(lower)) return false;
+    return (state.selfAliases || []).some(a => {
+      const al = String(a || "").trim().toLowerCase();
+      return al.length > 0 && lower.includes(al);
+    });
+  }
+
+  function guessExpenseCategoryDetailed(text, hourMin, amount) {
+    const learned = matchLearnedMerchant(text, "expense");
+    if (learned) return learned;
     const s = String(text || "").toLowerCase();
     if (/openai|chatgpt|gpt|claude|anthropic|gemini|cursor|midjourney|deepseek|kimi|豆包|通义|perplexity|copilot|gpu|算力|api|ai会员|ai订阅|ai费用/.test(s)) return "ai";
-    if (/咖啡|奶茶|星巴克|瑞幸|luckin|库迪|霸王茶姬|喜茶|奈雪|蜜雪冰城|零食|甜品|面包/.test(s)) return "drink";
+    if (/咖啡|奶茶|星巴克|瑞幸|luckin|库迪|霸王茶姬|喜茶|奈雪|蜜雪|古茗|茶百道|沪上阿姨|益禾堂|书亦|零食|甜品|面包/.test(s)) return "drink";
     if (state.persona === "student" && /教材|书|打印|考证|四六级|考研|网课|论文|资料|文具/.test(s)) return "study";
     if (state.persona === "student" && /约会|情侣|花束|纪念日/.test(s)) return "love";
     if (state.persona === "freelance" && /云服务|阿里云|腾讯云|vercel|域名|服务器|notion|figma/.test(s)) return "cloud";
     if (state.persona === "freelance" && /社保|医保|个税|税费/.test(s)) return "tax_ins";
     if (/盒马|山姆|超市|生鲜|水果|便利店|洗衣液|抽纸|日用/.test(s)) return "grocery";
-    if (/食堂|餐|饭|面|外卖|美团|饿了么|肯德基|麦当劳|烧烤|火锅|麻辣烫|饺子/.test(s)) return "food";
+    if (/食堂|食|餐|饭|面|厨|味|斋|轩|阁|馆|楼|坊|堂|粥|粉|米线|螺蛳粉|饺|馄饨|抄手|煲|烤|炸鸡|汉堡|披萨|沙县|麻辣|冒菜|干锅|盖浇|拌饭|外卖|美团|饿了么|肯德基|麦当劳|塔斯汀|华莱士|袁记|杨国福|张亮|火锅|汤包|煎饼/.test(s)) return "food";
     if (/地铁|公交|打车|滴滴|高德|高铁|火车|12306|机票|单车|出行/.test(s)) return "transport";
     if (/淘宝|京东|拼多多|天猫|抖音|衣服|外套|卫衣|鞋|护肤|化妆|购物/.test(s)) return "shopping";
     if (/房租|房贷|水费|电费|燃气|物业|宽带|话费/.test(s)) return state.persona === "student" ? "grocery" : "housing";
     if (/电影|游戏|steam|旅游|酒店|门票|ktv|健身/.test(s)) return "fun";
     if (/医院|药店|诊所|体检|牙科/.test(s)) return state.persona === "worker" ? "health" : "other";
     if (/红包|转账|礼物|聚餐|室友|请客|生日/.test(s)) return "social";
+    if (typeof hourMin === "number" && Number(amount) >= 2 && Number(amount) <= 50) {
+      const isMeal = (hourMin >= 10 * 60 + 45 && hourMin <= 13 * 60 + 45)
+        || (hourMin >= 16 * 60 + 45 && hourMin <= 19 * 60 + 45)
+        || (hourMin >= 21 * 60 + 30 && hourMin <= 23 * 60 + 45);
+      if (isMeal) return "food";
+    }
     return "other";
   }
 
   function guessIncomeCategoryDetailed(text) {
+    const learned = matchLearnedMerchant(text, "income");
+    if (learned) return learned;
     const s = String(text || "").toLowerCase();
     // Non-income inflows first so refunds & loans never inflate real income!
     if (/退款|退货|退回|运费险|撤销交易/.test(s)) return "refund_back";
     if (/助学贷|借款|借钱|贷款|花呗借呗|白条借|周转/.test(s)) return "loan_in";
 
     if (state.persona === "student") {
-      if (/生活费|爸|妈|父母|家长|亲情卡|零花钱/.test(s)) return "allowance";
+      if (/生活费|爸|妈|父母|家长|家人|老爸|老妈|爹|娘|母上|父上|亲情卡|零花钱/.test(s)) return "allowance";
       if (/奖学金|助学金|困难补助|励志|学校财务|资助/.test(s)) return "scholarship";
       if (/小红书|b站|抖音|公众号|流量主|商单|接广|创作激励|卖笔记|知识付费|自媒体/.test(s)) return "creator";
       if (/陪玩|代练|代打|皮肤|游戏号|虚拟|steam出/.test(s)) return "game_gig";
@@ -1234,10 +1356,10 @@
     if (/验证码|动态码|校验码/.test(text)) return { error: "已自动过滤验证码短信" };
     const cleaned = text.replace(/(?:可用)?余额[：:为人民币¥￥\s]*[0-9,]+(?:\.[0-9]{1,2})?元?/g, " ");
     const isIncome = /收款|收到|到账|转入|入账|代发工资|发薪|奖学金|助学金|退税|报销|返现|收益|向你转账|收入|提现成功|红包已存入|被试费|尾款|退款|退货|运费险|公积金提取|理赔|分成|接广/.test(cleaned)
-      && !/已支付|付款成功|向.*付款|快捷支付支出|消费人民币|扣款/.test(cleaned);
+      && !/已支付|付款成功|向.*付款|向.*转账|转账给|快捷支付支出|消费人民币|扣款|发出红包/.test(cleaned);
     const txType = isIncome ? "income" : "expense";
     const amtPatterns = [
-      /(?:收款|收到|到账|入账|转入|收入|发薪|工资|退款|理赔|提取|支付|付款|支出|消费|扣款|转出|金额|实付|人民币|RMB)[^0-9¥￥]{0,8}[¥￥]?\s*([0-9,]+(?:\.[0-9]{1,2})?)/i,
+      /(?:收款|收到|到账|入账|转入|收入|发薪|工资|退款|理赔|提取|支付|付款|支出|消费|扣款|转出|转账|金额|实付|人民币|RMB)[^0-9¥￥]{0,8}[¥￥]?\s*([0-9,]+(?:\.[0-9]{1,2})?)/i,
       /[¥￥]\s*([0-9,]+(?:\.[0-9]{1,2})?)/,
       /([0-9,]+\.[0-9]{1,2})\s*元/,
       /([0-9,]+)\s*元/
@@ -1249,9 +1371,13 @@
     }
     if (!amount) return { error: "未识别到有效金额（请包含如 1800元 或 ¥32.5）" };
     const source = /微信/.test(text) ? "微信" : (/支付宝|闲鱼|淘宝|余额宝/.test(text) ? "支付宝" : "银行短信");
-    const category = txType === "income" ? guessIncomeCategoryDetailed(text) : guessExpenseCategoryDetailed(text);
-    const note = `[${source}] ${text.replace(/^(微信|支付宝|银行短信)[：:\s]*/, "").slice(0, 32)}`;
-    return { type: txType, amount, category, note, source };
+    const nowD = new Date();
+    const hm = nowD.getHours() * 60 + nowD.getMinutes();
+    const category = txType === "income" ? guessIncomeCategoryDetailed(text) : guessExpenseCategoryDetailed(text, hm, amount);
+    const isInternalTransfer = isSelfTransferText(text);
+    const cleanBody = text.replace(/^(微信|支付宝|银行短信)[：:\s]*/, "").slice(0, 32);
+    const note = isInternalTransfer ? `[内部互转] ${cleanBody}` : `[${source}] ${cleanBody}`;
+    return { type: txType, amount, category, note, source, isInternalTransfer };
   }
 
   function applyParsedNotification(rawText) {
@@ -1261,7 +1387,7 @@
     const cat = getCat(res.category);
     state.transactions.push({
       id: `auto_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
-      type: res.type, date: todayStr(), amount: res.amount, category: res.category, note: res.note, createdAt: Date.now()
+      type: res.type, date: todayStr(), amount: res.amount, category: res.category, note: res.note, isInternalTransfer: Boolean(res.isInternalTransfer), createdAt: Date.now()
     });
     viewYear = curY; viewMonth = curM;
     saveState(); render();
@@ -1285,6 +1411,7 @@
             amount: Number(item.amount || 0),
             category: item.category || (item.type === "income" ? "other_inc" : "other"),
             note: item.note || "自动记账",
+            isInternalTransfer: Boolean(item.isInternalTransfer),
             createdAt: item.createdAt || Date.now()
           });
         });
@@ -1598,8 +1725,8 @@
     const dates = Object.keys(groups).sort((a, b) => b.localeCompare(a));
     listEl.innerHTML = dates.map(date => {
       const items = groups[date];
-      const dayExp = items.filter(t => (t.type || "expense") === "expense").reduce((s, t) => s + Number(t.amount), 0);
-      const dayInc = items.filter(t => t.type === "income" && !isNonIncomeTx(t)).reduce((s, t) => s + Number(t.amount), 0);
+      const dayExp = items.filter(t => (t.type || "expense") === "expense" && !t.isInternalTransfer).reduce((s, t) => s + Number(t.amount), 0);
+      const dayInc = items.filter(t => t.type === "income" && !isNonIncomeTx(t) && !t.isInternalTransfer).reduce((s, t) => s + Number(t.amount), 0);
       const summaryParts = [];
       if (dayExp > 0) summaryParts.push(`支 ${fmt(dayExp)}`);
       if (dayInc > 0) summaryParts.push(`收 ${fmt(dayInc)}`);
@@ -1607,8 +1734,9 @@
         const cat = getCat(t.category);
         const isInc = t.type === "income";
         const nonInc = isNonIncomeTx(t);
-        const tag = t.category === "ai" ? `<span class="ai-pill">GPT</span>` : (nonInc ? `<span class="noninc-pill">非收入</span>` : (isInc ? `<span class="inc-pill">收入</span>` : ""));
-        const amtCls = nonInc ? "noninc" : (isInc ? "income" : "");
+        const isSelf = Boolean(t.isInternalTransfer);
+        const tag = isSelf ? `<span class="noninc-pill">本人互转</span>` : (t.category === "ai" ? `<span class="ai-pill">GPT</span>` : (nonInc ? `<span class="noninc-pill">非收入</span>` : (isInc ? `<span class="inc-pill">收入</span>` : "")));
+        const amtCls = (nonInc || isSelf) ? "noninc" : (isInc ? "income" : "");
         return `
           <div class="tx-item" data-id="${t.id}">
             <div class="tx-left">
@@ -1659,6 +1787,49 @@
         </div>
       `).join("");
       catList.querySelectorAll("[data-del-cat]").forEach(btn => btn.addEventListener("click", () => { state.customCategories = state.customCategories.filter(c => c.id !== btn.getAttribute("data-del-cat")); saveState(); render(); showToast("已删除自定义分类"); }));
+    }
+
+    const rules = state.merchantRules || {};
+    const ruleKeys = Object.keys(rules).sort((a, b) => (rules[b].updatedAt || 0) - (rules[a].updatedAt || 0));
+    const badgeEl = document.getElementById("merchantRuleCountBadge");
+    if (badgeEl) badgeEl.textContent = `已记忆 ${ruleKeys.length} 家`;
+
+    const aliasEl = document.getElementById("selfAliasList");
+    if (aliasEl) {
+      const aliases = state.selfAliases || [];
+      aliasEl.innerHTML = aliases.length ? aliases.map((al, idx) => `
+        <div class="manage-row">
+          <div class="manage-row-left"><span>本人小号：<strong>${escapeHtml(al)}</strong></span></div>
+          <button type="button" class="mini-del-btn" data-del-alias="${idx}">移除</button>
+        </div>
+      `).join("") : `<div class="manage-sub" style="padding:2px 4px;">暂未设置本人小号（添加后，转给小号会自动标为内部互转）</div>`;
+      aliasEl.querySelectorAll("[data-del-alias]").forEach(btn => btn.addEventListener("click", () => {
+        const idx = Number(btn.getAttribute("data-del-alias"));
+        state.selfAliases.splice(idx, 1);
+        saveState(); render(); showToast("已移除小号");
+      }));
+    }
+
+    const ruleEl = document.getElementById("merchantRuleList");
+    if (ruleEl) {
+      ruleEl.innerHTML = ruleKeys.length ? ruleKeys.slice(0, 20).map(k => {
+        const r = rules[k];
+        const cat = getCat(r.category);
+        return `
+          <div class="manage-row">
+            <div class="manage-row-left">
+              <span class="cat-mini-badge" style="width:28px;height:28px;border-radius:9px;background:${cat.bg};color:${cat.color}">${svgIcon(cat.iconKey, 15)}</span>
+              <div><div>${escapeHtml(k)} → <strong>${cat.name}</strong></div><div class="manage-sub">已命中/训练 ${r.hits || 1} 次</div></div>
+            </div>
+            <button type="button" class="mini-del-btn" data-del-rule="${escapeHtml(k)}">忘记</button>
+          </div>
+        `;
+      }).join("") : `<div class="empty-state" style="padding:12px;">导入微信账单或改过一次分类后，这里会自动积累商户记忆</div>`;
+      ruleEl.querySelectorAll("[data-del-rule]").forEach(btn => btn.addEventListener("click", () => {
+        const k = btn.getAttribute("data-del-rule");
+        delete state.merchantRules[k];
+        saveState(); render(); showToast(`已忘记「${k}」`);
+      }));
     }
   }
 
@@ -1718,13 +1889,14 @@
     if (!amt || amt <= 0) { showToast("请输入大于 0 的金额"); return; }
     const note = document.getElementById("txNoteInput").value.trim();
     const date = document.getElementById("txDateInput").value || todayStr();
+    const learnedNow = learnMerchantRule(note, txModalType, selectedCatId, true);
     if (editingTxId) {
       const idx = state.transactions.findIndex(t => t.id === editingTxId);
       if (idx >= 0) state.transactions[idx] = { ...state.transactions[idx], type: txModalType, amount: Number(amt.toFixed(2)), category: selectedCatId, note, date };
-      showToast("账单已更新");
+      showToast(learnedNow ? "账单已更新，并记住该商户分类" : "账单已更新");
     } else {
       state.transactions.push({ id: `tx_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, type: txModalType, amount: Number(amt.toFixed(2)), category: selectedCatId, note, date, createdAt: Date.now() });
-      showToast(txModalType === "income" ? "已记入一笔收入/回款" : "已记一笔支出");
+      showToast(learnedNow ? "已记一笔，并记住该商户分类" : (txModalType === "income" ? "已记入一笔收入/回款" : "已记一笔支出"));
     }
     const [y, m] = date.split("-").map(Number);
     if (y && m) { viewYear = y; viewMonth = m; }
@@ -1777,21 +1949,32 @@
         else if (!/支出/.test(cols[ioCol])) continue;
       }
       const rawDate = (cols[dateCol] || "").replace(/\//g, "-");
-      const mDate = rawDate.match(/(\d{4})-(\d{1,2})-(\d{1,2})/);
+      const mDate = rawDate.match(/(\d{4})-(\d{1,2})-(\d{1,2})(?:\s+(\d{1,2}):(\d{1,2}))?/);
       if (!mDate) continue;
       const dateStr = `${mDate[1]}-${pad2(mDate[2])}-${pad2(mDate[3])}`;
+      const hourMin = (mDate[4] !== undefined && mDate[5] !== undefined) ? (Number(mDate[4]) * 60 + Number(mDate[5])) : null;
       const amt = Math.abs(parseFloat((cols[amtCol] || "").replace(/[¥￥$,\s]/g, "")));
       if (!amt || isNaN(amt)) continue;
-      const noteText = noteCols.map(idx => cols[idx]).filter(Boolean).join(" ").slice(0, 40);
-      const catId = txType === "income" ? guessIncomeCategoryDetailed(noteText) : guessExpenseCategoryDetailed(noteText);
+      const rawNote = noteCols.map(idx => cols[idx]).filter(Boolean).join(" ").slice(0, 40);
+      const isSelf = isSelfTransferText(rawNote);
+      const noteText = isSelf ? `[内部互转] ${rawNote}`.slice(0, 44) : rawNote;
+      const catId = txType === "income" ? guessIncomeCategoryDetailed(rawNote) : guessExpenseCategoryDetailed(rawNote, hourMin, amt);
       const exists = state.transactions.some(t => t.date === dateStr && Math.abs(t.amount - amt) < 0.001 && t.note === noteText);
       if (!exists) {
-        state.transactions.push({ id: `imp_${Date.now()}_${i}`, type: txType, date: dateStr, amount: Number(amt.toFixed(2)), category: catId, note: noteText, createdAt: Date.now() + i });
+        state.transactions.push({ id: `imp_${Date.now()}_${i}`, type: txType, date: dateStr, amount: Number(amt.toFixed(2)), category: catId, note: noteText, isInternalTransfer: isSelf, createdAt: Date.now() + i });
         added++;
       }
     }
-    if (added > 0) { state.isDemo = false; saveState(); render(); showToast(`成功导入 ${added} 笔收支记录`); }
-    else { showToast("没有新的记录可导入"); }
+    const trained = trainMerchantModelFromList(state.transactions);
+    if (added > 0) {
+      state.isDemo = false; saveState(); render();
+      showToast(trained > 0 ? `成功导入 ${added} 笔，本地训练 ${trained} 条商户记忆` : `成功导入 ${added} 笔收支记录`);
+    } else if (trained > 0) {
+      saveState(); render();
+      showToast(`已从历史账单本地训练 ${trained} 条商户记忆`);
+    } else {
+      showToast("没有新的记录可导入");
+    }
   }
 
   // Event Bindings
@@ -1865,6 +2048,57 @@
     const name = document.getElementById("newCatName").value.trim(); if (!name) { showToast("请输入分类名称"); return; }
     state.customCategories.push({ id: `custom_${Date.now()}`, name, iconKey: selectedCustomIconKey, color: CUSTOM_COLORS[state.customCategories.length % CUSTOM_COLORS.length], bg: "rgba(99, 102, 241, 0.13)" });
     saveState(); closeModals(); render(); showToast(`已新增分类「${name}」`);
+  });
+
+  const smartOrgBtn = document.getElementById("smartOrganizeBtn");
+  if (smartOrgBtn) smartOrgBtn.addEventListener("click", () => {
+    const trained = trainMerchantModelFromList(state.transactions);
+    let updated = 0;
+    state.transactions.forEach(t => {
+      if (!t) return;
+      const isSelf = isSelfTransferText(t.note);
+      if (isSelf && !t.isInternalTransfer) {
+        t.isInternalTransfer = true;
+        if (!String(t.note || "").startsWith("[内部互转]")) t.note = `[内部互转] ${t.note || ""}`.slice(0, 44);
+        updated++;
+      }
+      if (t.category === "other" || t.category === "other_inc" || matchLearnedMerchant(t.note, t.type || "expense")) {
+        const nextCat = t.type === "income"
+          ? guessIncomeCategoryDetailed(t.note)
+          : guessExpenseCategoryDetailed(t.note, null, t.amount);
+        if (nextCat && nextCat !== t.category) {
+          t.category = nextCat;
+          updated++;
+        }
+      }
+    });
+    saveState(); render();
+    showToast(`训练 ${trained} 条新规则，重算归类 ${updated} 笔账单`);
+  });
+  const addRuleBtn = document.getElementById("addMerchantRuleBtn");
+  if (addRuleBtn) addRuleBtn.addEventListener("click", () => {
+    const kw = prompt("输入商户或店名关键词（如：香满食舟）：");
+    if (!kw || !kw.trim()) return;
+    const catName = prompt("输入要归入的分类名称（如：餐饮、奶茶零食、学习、购物）：", "餐饮");
+    if (!catName || !catName.trim()) return;
+    const allCats = [...getExpenseCats(), ...getIncomeCats()];
+    const matchedCat = allCats.find(c => c.name.includes(catName.trim())) || getExpenseCats()[0];
+    const txType = getIncomeCats().some(c => c.id === matchedCat.id) ? "income" : "expense";
+    if (!state.merchantRules) state.merchantRules = {};
+    state.merchantRules[kw.trim().slice(0, 16)] = { category: matchedCat.id, type: txType, hits: 1, updatedAt: Date.now() };
+    saveState(); render();
+    showToast(`已记住：${kw.trim()} → ${matchedCat.name}`);
+  });
+  const addAliasBtn = document.getElementById("addSelfAliasBtn");
+  if (addAliasBtn) addAliasBtn.addEventListener("click", () => {
+    const inp = document.getElementById("selfAliasInput");
+    const val = (inp ? inp.value : "").trim();
+    if (!val) { showToast("请输入另一个号的微信/支付宝昵称"); return; }
+    if (!state.selfAliases) state.selfAliases = [];
+    if (!state.selfAliases.includes(val)) state.selfAliases.push(val);
+    if (inp) inp.value = "";
+    saveState(); render();
+    showToast(`已添加本人小号「${val}」，互转将不计入支出`);
   });
 
   document.getElementById("runCustomParseBtn").addEventListener("click", () => { const val = document.getElementById("customSmsInput").value; applyParsedNotification(val); document.getElementById("customSmsInput").value = ""; });
@@ -2019,6 +2253,7 @@
   hydrateStaticIcons();
   render();
   if (window.refreshAutoTrackStatus) window.refreshAutoTrackStatus();
+  syncSmartRulesToNative();
   if (window.syncAutoExpenses) window.syncAutoExpenses();
 })();
 </script>

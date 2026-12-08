@@ -449,6 +449,15 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun syncSmartRules(merchantRulesJson: String, selfAliasesJson: String) {
+            getSharedPreferences(PaymentNotificationService.PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(PaymentNotificationService.KEY_MERCHANT_RULES, merchantRulesJson)
+                .putString(PaymentNotificationService.KEY_SELF_ALIASES, selfAliasesJson)
+                .apply()
+        }
+
+        @JavascriptInterface
         fun getAppVersionName(): String = BuildConfig.VERSION_NAME
 
         @JavascriptInterface
