@@ -33,6 +33,20 @@
             </intent-filter>
         </service>
 
+
+        <service
+            android:name=".WeChatAccessibilityService"
+            android:exported="true"
+            android:label="月度记账本·微信转账与账单自动读屏"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service_config" />
+        </service>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

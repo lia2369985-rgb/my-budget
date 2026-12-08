@@ -476,10 +476,28 @@ class MainActivity : AppCompatActivity() {
         fun isNotificationListenerEnabled(): Boolean = checkNotificationAccess()
 
         @JavascriptInterface
+        fun isAccessibilityServiceEnabled(): Boolean {
+            return try {
+                val enabled = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: ""
+                enabled.contains(packageName) && enabled.contains("WeChatAccessibilityService")
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        @JavascriptInterface
         fun openNotificationSettings() {
             runOnUiThread {
                 try { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
                 catch (_: Exception) { Toast.makeText(this@MainActivity, "请在系统设置中搜索“通知使用权”并开启", Toast.LENGTH_LONG).show() }
+            }
+        }
+
+        @JavascriptInterface
+        fun openAccessibilitySettings() {
+            runOnUiThread {
+                try { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                catch (_: Exception) { Toast.makeText(this@MainActivity, "请在系统设置中搜索“无障碍”并开启月度记账本", Toast.LENGTH_LONG).show() }
             }
         }
 
@@ -548,12 +566,44 @@ class MainActivity : AppCompatActivity() {
             }.start()
         }
 
+        private fun isValidCachedApk(file: File): Boolean {
+            if (!file.exists() || file.length() < 500_000L) return false
+            return try {
+                val head = ByteArray(4)
+                file.inputStream().use { it.read(head) } == 4 &&
+                    head[0] == 0x50.toByte() && head[1] == 0x4B.toByte() &&
+                    head[2] == 0x03.toByte() && head[3] == 0x04.toByte()
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        @JavascriptInterface
+        fun hasDownloadedApk(versionName: String): Boolean {
+            val safeVer = versionName.replace(Regex("[^0-9A-Za-z._-]"), "_")
+            val apkFile = File(File(cacheDir, "updates"), "MonthlyExpenseTracker-$safeVer.apk")
+            return isValidCachedApk(apkFile)
+        }
+
         @JavascriptInterface
         fun downloadAndInstallApk(apkUrl: String, versionName: String) {
             Thread {
+                val safeVer = versionName.replace(Regex("[^0-9A-Za-z._-]"), "_")
+                val updateDir = File(cacheDir, "updates").apply { mkdirs() }
+                val apkFile = File(updateDir, "MonthlyExpenseTracker-$safeVer.apk")
+                val tmpFile = File(updateDir, "MonthlyExpenseTracker-$safeVer.apk.tmp")
                 try {
-                    val updateDir = File(cacheDir, "updates").apply { mkdirs() }
-                    val apkFile = File(updateDir, "MonthlyExpenseTracker-$versionName.apk")
+                    if (isValidCachedApk(apkFile)) {
+                        runOnUiThread {
+                            webView.evaluateJavascript(
+                                "window.onUpdateDownloadProgress && window.onUpdateDownloadProgress(100, '安装包已就绪，正在调起安装...')",
+                                null
+                            )
+                            launchApkInstaller(apkFile)
+                        }
+                        return@Thread
+                    }
+                    if (tmpFile.exists()) tmpFile.delete()
                     val conn = (URL(apkUrl).openConnection() as HttpURLConnection).apply {
                         instanceFollowRedirects = true
                         connectTimeout = 15_000
@@ -563,7 +613,7 @@ class MainActivity : AppCompatActivity() {
                     var downloaded = 0L
                     var lastPct = 0
                     conn.inputStream.use { input ->
-                        FileOutputStream(apkFile).use { output ->
+                        FileOutputStream(tmpFile).use { output ->
                             val buf = ByteArray(16 * 1024)
                             while (true) {
                                 val n = input.read(buf)
@@ -584,14 +634,21 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                     conn.disconnect()
+                    if (!isValidCachedApk(tmpFile)) {
+                        tmpFile.delete()
+                        throw IllegalStateException("安装包校验失败，请重试")
+                    }
+                    if (apkFile.exists()) apkFile.delete()
+                    tmpFile.renameTo(apkFile)
                     runOnUiThread {
                         webView.evaluateJavascript(
-                            "window.onUpdateDownloadProgress && window.onUpdateDownloadProgress(100, '下载完成，正在调起安装...')",
+                            "window.onUpdateDownloadProgress && window.onUpdateDownloadProgress(100, '安装包已下载完成')",
                             null
                         )
                         launchApkInstaller(apkFile)
                     }
                 } catch (e: Exception) {
+                    if (tmpFile.exists()) tmpFile.delete()
                     val errMsg = JSONObject.quote("下载更新失败：${e.message ?: "网络异常"}")
                     runOnUiThread {
                         webView.evaluateJavascript("window.onUpdateDownloadProgress && window.onUpdateDownloadProgress(-1, $errMsg)", null)

@@ -1,1 +1,5 @@
-<resources><string name="app_name">月度记账本</string></resources>
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">月度记账本</string>
+    <string name="accessibility_service_description">仅在打开微信或支付宝的付款成功、转账收款、账单详情页面时于本地识别金额与商户，不读取密码、不上传任何隐私。</string>
+</resources>
