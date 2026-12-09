@@ -541,16 +541,12 @@
     </div>
 
     <div class="card" id="periodOverviewCard">
-      <div class="card-header">
+      <div class="card-header" style="flex-wrap:wrap;gap:8px;">
         <div>
-          <div class="card-title">年度 / 学期账单总览</div>
-          <div class="card-sub" id="periodOverviewSub">汇总周期内总支出、真实收入与消费前三分类</div>
+          <div class="card-title" id="periodOverviewTitle">年度 / 周期账单总览</div>
+          <div class="card-sub" id="periodOverviewSub">随当前人群模式自动适配统计维度</div>
         </div>
-        <div class="seg-control">
-          <button type="button" class="seg-btn active" data-period="year" id="periodYearBtn">本年</button>
-          <button type="button" class="seg-btn" data-period="spring" id="periodSpringBtn">春季</button>
-          <button type="button" class="seg-btn" data-period="fall" id="periodFallBtn">秋季</button>
-        </div>
+        <div class="seg-control" id="periodSegBar"></div>
       </div>
       <div id="periodOverviewBody"></div>
     </div>
@@ -1206,7 +1202,15 @@
 
   function loadState() {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
+      let raw = localStorage.getItem(STORAGE_KEY);
+      // Native shadow backup recovery if WebView localStorage was cleared unexpectedly
+      if ((!raw || raw.length < 30) && window.AndroidBridge && window.AndroidBridge.loadShadowBackup) {
+        const shadow = window.AndroidBridge.loadShadowBackup();
+        if (shadow && shadow.length >= 30) {
+          raw = shadow;
+          try { localStorage.setItem(STORAGE_KEY, shadow); } catch (e) {}
+        }
+      }
       if (raw) {
         const parsed = JSON.parse(raw);
         const pId = PERSONA_CONFIGS[parsed.persona] ? parsed.persona : "student";
@@ -1221,7 +1225,10 @@
           recurringBills: Array.isArray(parsed.recurringBills) ? parsed.recurringBills : [],
           postedRecurring: parsed.postedRecurring && typeof parsed.postedRecurring === "object" ? parsed.postedRecurring : {},
           merchantRules: parsed.merchantRules && typeof parsed.merchantRules === "object" ? parsed.merchantRules : {},
-          selfAliases: Array.isArray(parsed.selfAliases) ? parsed.selfAliases : []
+          selfAliases: Array.isArray(parsed.selfAliases) ? parsed.selfAliases : [],
+          lastBackupAt: Number(parsed.lastBackupAt || 0),
+          budgetAlertEnabled: parsed.budgetAlertEnabled !== false,
+          budgetAlertSent: parsed.budgetAlertSent && typeof parsed.budgetAlertSent === "object" ? parsed.budgetAlertSent : {}
         };
       }
     } catch (e) {}
@@ -1247,7 +1254,13 @@
     }
   }
   function saveState() {
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
+    try {
+      const serialized = JSON.stringify(state);
+      localStorage.setItem(STORAGE_KEY, serialized);
+      if (!state.isDemo && Array.isArray(state.transactions) && state.transactions.length > 0 && window.AndroidBridge && window.AndroidBridge.saveShadowBackup) {
+        window.AndroidBridge.saveShadowBackup(serialized);
+      }
+    } catch (e) {}
     if (window.AndroidBridge && window.AndroidBridge.setPersona) {
       try { window.AndroidBridge.setPersona(state.persona); } catch (e) {}
     }
@@ -1765,10 +1778,10 @@
 
     renderFilterBar();
     renderTxList(monthTxs);
-    renderTrendChart();
-    if (typeof renderPeriodOverview === "function") renderPeriodOverview();
-    if (typeof syncWidgetAndBudgetAlerts === "function") syncWidgetAndBudgetAlerts();
-    if (typeof updateBackupReminderBanner === "function") updateBackupReminderBanner();
+    try { renderTrendChart(); } catch (e) {}
+    try { if (typeof renderPeriodOverview === "function") renderPeriodOverview(); } catch (e) {}
+    try { if (typeof syncWidgetAndBudgetAlerts === "function") syncWidgetAndBudgetAlerts(); } catch (e) {}
+    try { if (typeof updateBackupReminderBanner === "function") updateBackupReminderBanner(); } catch (e) {}
     renderCategories(statsType === "expense" ? expTxs : realIncTxs, statsType === "expense" ? totalExp : totalRealInc);
     renderDailyChart(expTxs, daysInMonth);
     renderSettingsLists();
@@ -2473,31 +2486,115 @@
   };
   initUpdateUI();
 
-  hydrateStaticIcons();
-  render();
-  if (window.refreshAutoTrackStatus) window.refreshAutoTrackStatus();
-  syncSmartRulesToNative();
-  if (window.syncAutoExpenses) window.syncAutoExpenses();
-  if (window.checkPendingQuickDraft) window.checkPendingQuickDraft();
 
-  /* ===== v2.6.0: 年度/学期总览 + 可开关桌面小组件 + 预算预警 + 每日提醒 + 1秒纠偏 + 备份分享 ===== */
-  let activePeriodMode = "year";
+
+  /* ===== v2.6.4: 按人群定制年度/四季总览 + 可开关桌面小组件 + 预算预警 + 每日提醒 + 1秒纠偏 + 备份分享 ===== */
+  var activePeriodMode = "year";
+  var backupBannerDismissed = false;
+
+  function getPeriodTabsForPersona(personaId) {
+    if (personaId === "student") {
+      return [
+        { id: "year", label: "全年" },
+        { id: "spring", label: "春季学期" },
+        { id: "fall", label: "秋季学期" },
+        { id: "seasons", label: "四季" }
+      ];
+    }
+    return [
+      { id: "year", label: "全年" },
+      { id: "quarters", label: "Q1-Q4" },
+      { id: "seasons", label: "四季" }
+    ];
+  }
 
   function renderPeriodOverview() {
     const box = document.getElementById("periodOverviewBody");
     const sub = document.getElementById("periodOverviewSub");
-    if (!box) return;
+    const titleEl = document.getElementById("periodOverviewTitle");
+    const segBar = document.getElementById("periodSegBar");
+    if (!box || !segBar) return;
+
+    const pId = state.persona || "student";
+    const tabs = getPeriodTabsForPersona(pId);
+    if (!tabs.some(t => t.id === activePeriodMode)) activePeriodMode = "year";
+
+    if (titleEl) {
+      titleEl.textContent = pId === "student"
+        ? "年度 / 学期 / 四季总览"
+        : (pId === "freelancer" ? "年度 / 季度经营总览" : "年度 / 季度财报总览");
+    }
+
+    segBar.innerHTML = tabs.map(t =>
+      `<button type="button" class="seg-btn ${t.id === activePeriodMode ? "active" : ""}" data-period="${t.id}">${t.label}</button>`
+    ).join("");
+    segBar.querySelectorAll("button[data-period]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        activePeriodMode = btn.getAttribute("data-period") || "year";
+        renderPeriodOverview();
+      });
+    });
+
     const y = viewYear;
-    let label = `${y} 全年`;
+    const curSym = state.currency || "¥";
+
+    // Multi-bucket comparison mode: 四季 (春夏秋冬) or Q1-Q4
+    if (activePeriodMode === "seasons" || activePeriodMode === "quarters") {
+      const buckets = activePeriodMode === "seasons"
+        ? [
+            { name: "春季（3–5月）", color: "#10B981", match: (ty, tm) => ty === y && tm >= 3 && tm <= 5 },
+            { name: "夏季（6–8月）", color: "#F59E0B", match: (ty, tm) => ty === y && tm >= 6 && tm <= 8 },
+            { name: "秋季（9–11月）", color: "#F97316", match: (ty, tm) => ty === y && tm >= 9 && tm <= 11 },
+            { name: "冬季（12–次年2月）", color: "#3B82F6", match: (ty, tm) => (ty === y && tm === 12) || (ty === y + 1 && (tm === 1 || tm === 2)) }
+          ]
+        : [
+            { name: "Q1 第一季度（1–3月）", color: "#0F766E", match: (ty, tm) => ty === y && tm >= 1 && tm <= 3 },
+            { name: "Q2 第二季度（4–6月）", color: "#10B981", match: (ty, tm) => ty === y && tm >= 4 && tm <= 6 },
+            { name: "Q3 第三季度（7–9月）", color: "#6366F1", match: (ty, tm) => ty === y && tm >= 7 && tm <= 9 },
+            { name: "Q4 第四季度（10–12月）", color: "#F59E0B", match: (ty, tm) => ty === y && tm >= 10 && tm <= 12 }
+          ];
+
+      const rows = buckets.map(b => {
+        const list = (state.transactions || []).filter(t => {
+          const p = String(t.date || "").split("-");
+          return b.match(Number(p[0]), Number(p[1]));
+        });
+        const exp = list.filter(t => (t.type || "expense") === "expense" && !t.isInternalTransfer).reduce((s, t) => s + Number(t.amount || 0), 0);
+        const inc = list.filter(t => t.type === "income" && !isNonIncomeTx(t)).reduce((s, t) => s + Number(t.amount || 0), 0);
+        return { ...b, exp, inc, count: list.length };
+      });
+      const maxExp = Math.max(1, ...rows.map(r => r.exp));
+      const sumExp = rows.reduce((s, r) => s + r.exp, 0);
+      const sumInc = rows.reduce((s, r) => s + r.inc, 0);
+      if (sub) sub.textContent = `${y}年 ${activePeriodMode === "seasons" ? "春夏秋冬四季对比" : "Q1–Q4 季度对比"} · 总支出 ${curSym}${sumExp.toFixed(0)}`;
+
+      box.innerHTML = rows.map(r => {
+        const wPct = r.exp > 0 ? Math.max(4, Math.round((r.exp / maxExp) * 100)) : 0;
+        const net = r.inc - r.exp;
+        return `<div style="margin-top:10px;">
+          <div style="display:flex;justify-content:space-between;align-items:baseline;font-size:12px;margin-bottom:4px;">
+            <span style="font-weight:600;">${r.name}</span>
+            <span>支出 <strong>${curSym}${r.exp.toFixed(2)}</strong> · 收入 <span style="color:#6366F1;">${curSym}${r.inc.toFixed(0)}</span></span>
+          </div>
+          <div style="height:8px;background:var(--card-soft);border-radius:999px;overflow:hidden;">
+            <div style="height:100%;width:${wPct}%;background:${r.color};border-radius:999px;"></div>
+          </div>
+          <div style="font-size:11px;color:var(--muted);margin-top:2px;">${r.count} 笔 · 结余 ${net >= 0 ? "+" : ""}${curSym}${net.toFixed(0)}</div>
+        </div>`;
+      }).join("");
+      return;
+    }
+
+    // Single-period mode: 全年 / 春季学期 / 秋季学期
+    let label = `${y}年 全年`;
     let monthCount = 12;
     let filtered = [];
     if (activePeriodMode === "year") {
-      filtered = state.transactions.filter(t => String(t.date || "").startsWith(`${y}-`));
+      filtered = (state.transactions || []).filter(t => String(t.date || "").startsWith(`${y}-`));
       label = `${y}年 全年`;
       monthCount = (y === now.getFullYear()) ? Math.max(1, now.getMonth() + 1) : 12;
     } else if (activePeriodMode === "spring") {
-      // 春季学期：2月-7月
-      filtered = state.transactions.filter(t => {
+      filtered = (state.transactions || []).filter(t => {
         const p = String(t.date || "").split("-");
         const ty = Number(p[0]), tm = Number(p[1]);
         return ty === y && tm >= 2 && tm <= 7;
@@ -2505,8 +2602,7 @@
       label = `${y}年 春季学期（2–7月）`;
       monthCount = 6;
     } else {
-      // 秋季学期：当年8月-12月 + 次年1月
-      filtered = state.transactions.filter(t => {
+      filtered = (state.transactions || []).filter(t => {
         const p = String(t.date || "").split("-");
         const ty = Number(p[0]), tm = Number(p[1]);
         return (ty === y && tm >= 8) || (ty === y + 1 && tm === 1);
@@ -2522,6 +2618,12 @@
     const totInc = incs.reduce((s, t) => s + Number(t.amount || 0), 0);
     const net = totInc - totExp;
     const avgMonth = totExp / Math.max(1, monthCount);
+    const saveRate = totInc > 0 ? Math.round(((totInc - totExp) / totInc) * 100) : 0;
+
+    const kpi3Label = pId === "worker" ? "年度储蓄率" : (pId === "freelancer" ? "周期净留存" : "月均消费");
+    const kpi3Val = pId === "worker"
+      ? `${saveRate}%`
+      : (pId === "freelancer" ? `${net >= 0 ? "+" : ""}${curSym}${net.toFixed(0)}` : `${curSym}${avgMonth.toFixed(0)}`);
 
     const catMap = {};
     exps.forEach(t => {
@@ -2529,7 +2631,7 @@
       catMap[cid] = (catMap[cid] || 0) + Number(t.amount || 0);
     });
     const topCats = Object.entries(catMap).sort((a, b) => b[1] - a[1]).slice(0, 3);
-    const allCats = getExpenseCats();
+    const allCats = getAllKnownCats();
     const catBars = topCats.length === 0
       ? `<div class="manage-sub" style="margin-top:8px;">该周期暂无支出记录</div>`
       : topCats.map(([cid, val]) => {
@@ -2538,7 +2640,7 @@
           return `<div style="margin-top:8px;">
             <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:3px;">
               <span>${escapeHtml(cObj.name)}</span>
-              <span style="font-weight:700;">${state.currency}${val.toFixed(2)}（${pct}%）</span>
+              <span style="font-weight:700;">${curSym}${val.toFixed(2)}（${pct}%）</span>
             </div>
             <div style="height:6px;background:var(--card-soft);border-radius:999px;overflow:hidden;">
               <div style="height:100%;width:${pct}%;background:${cObj.color || '#0F766E'};border-radius:999px;"></div>
@@ -2550,31 +2652,21 @@
       <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:4px;">
         <div style="background:var(--card-soft);padding:10px;border-radius:12px;">
           <div style="font-size:11px;color:var(--muted);">总支出</div>
-          <div style="font-size:15px;font-weight:800;margin-top:2px;">${state.currency}${totExp.toFixed(0)}</div>
+          <div style="font-size:15px;font-weight:800;margin-top:2px;">${curSym}${totExp.toFixed(0)}</div>
         </div>
         <div style="background:var(--card-soft);padding:10px;border-radius:12px;">
-          <div style="font-size:11px;color:var(--muted);">真实收入</div>
-          <div style="font-size:15px;font-weight:800;margin-top:2px;color:#6366F1;">${state.currency}${totInc.toFixed(0)}</div>
+          <div style="font-size:11px;color:var(--muted);">${pId === "freelancer" ? "营业收入" : "真实收入"}</div>
+          <div style="font-size:15px;font-weight:800;margin-top:2px;color:#6366F1;">${curSym}${totInc.toFixed(0)}</div>
         </div>
         <div style="background:var(--card-soft);padding:10px;border-radius:12px;">
-          <div style="font-size:11px;color:var(--muted);">月均消费</div>
-          <div style="font-size:15px;font-weight:800;margin-top:2px;color:#0F766E;">${state.currency}${avgMonth.toFixed(0)}</div>
+          <div style="font-size:11px;color:var(--muted);">${kpi3Label}</div>
+          <div style="font-size:15px;font-weight:800;margin-top:2px;color:#0F766E;">${kpi3Val}</div>
         </div>
       </div>
-      <div style="font-size:12px;color:var(--muted);margin-top:8px;">周期结余：<strong style="color:${net >= 0 ? '#0F766E' : '#EF4444'};">${net >= 0 ? '+' : ''}${state.currency}${net.toFixed(2)}</strong></div>
+      <div style="font-size:12px;color:var(--muted);margin-top:8px;">周期结余：<strong style="color:${net >= 0 ? '#0F766E' : '#EF4444'};">${net >= 0 ? '+' : ''}${curSym}${net.toFixed(2)}</strong></div>
       ${catBars}
     `;
   }
-
-  ["periodYearBtn", "periodSpringBtn", "periodFallBtn"].forEach(id => {
-    const el = document.getElementById(id);
-    if (!el) return;
-    el.addEventListener("click", () => {
-      activePeriodMode = el.getAttribute("data-period") || "year";
-      document.querySelectorAll("#periodOverviewCard .seg-btn").forEach(b => b.classList.toggle("active", b === el));
-      renderPeriodOverview();
-    });
-  });
 
   function syncWidgetAndBudgetAlerts() {
     try {
@@ -2599,7 +2691,6 @@
         );
       }
 
-      // Budget 80% / 100% alert check (once per month per threshold)
       if (state.budgetAlertEnabled === false || budget <= 0 || state.isDemo) return;
       const pct = (monthSpent / budget) * 100;
       const ymKey = `${curY}-${String(curM).padStart(2, "0")}`;
@@ -2628,7 +2719,6 @@
     } catch (e) {}
   }
 
-  let backupBannerDismissed = false;
   function updateBackupReminderBanner() {
     const bar = document.getElementById("backupReminderBar");
     if (!bar) return;
@@ -2769,9 +2859,15 @@
     } catch (e) {}
   };
 
+  /* ===== 启动初始化（所有变量与事件注册完毕后再执行 render） ===== */
+  hydrateStaticIcons();
+  render();
   refreshWidgetAndReminderUI();
+  if (window.refreshAutoTrackStatus) window.refreshAutoTrackStatus();
+  syncSmartRulesToNative();
+  if (window.syncAutoExpenses) window.syncAutoExpenses();
+  if (window.checkPendingQuickDraft) window.checkPendingQuickDraft();
   if (window.checkPendingNativeAction) window.checkPendingNativeAction();
-
 })();
 </script>
 </body>

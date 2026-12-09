@@ -734,6 +734,22 @@ class MainActivity : AppCompatActivity() {
                         tmpFile.delete()
                         throw IllegalStateException("安装包校验失败，请重试")
                     }
+                    // Developer-mistake guard: inspect real versionCode inside downloaded APK
+                    val archiveInfo = try {
+                        packageManager.getPackageArchiveInfo(tmpFile.absolutePath, 0)
+                    } catch (_: Throwable) { null }
+                    val downloadedCode = if (archiveInfo != null) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) archiveInfo.longVersionCode
+                        else @Suppress("DEPRECATION") archiveInfo.versionCode.toLong()
+                    } else -1L
+                    if (downloadedCode in 1..BuildConfig.VERSION_CODE.toLong()) {
+                        tmpFile.delete()
+                        runOnUiThread {
+                            val msg = JSONObject.quote("云端安装包版本尚未同步（仍为旧包），已自动取消以避免重复更新")
+                            webView.evaluateJavascript("window.onUpdateDownloadProgress && window.onUpdateDownloadProgress(-1, $msg)", null)
+                        }
+                        return@Thread
+                    }
                     if (apkFile.exists()) apkFile.delete()
                     tmpFile.renameTo(apkFile)
                     runOnUiThread {
@@ -751,6 +767,35 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }.start()
+        }
+
+
+        @JavascriptInterface
+        fun saveShadowBackup(stateJson: String) {
+            try {
+                if (stateJson.length < 30) return
+                val obj = JSONObject(stateJson)
+                val txs = obj.optJSONArray("transactions")
+                // Never overwrite an existing non-empty shadow backup with an empty or demo state
+                if (obj.optBoolean("isDemo", false)) return
+                if (txs == null || txs.length() == 0) return
+                getSharedPreferences("shadow_backup_store", Context.MODE_PRIVATE)
+                    .edit()
+                    .putString("last_good_state_json", stateJson)
+                    .putLong("last_good_saved_at", System.currentTimeMillis())
+                    .apply()
+            } catch (_: Throwable) {
+            }
+        }
+
+        @JavascriptInterface
+        fun loadShadowBackup(): String {
+            return try {
+                getSharedPreferences("shadow_backup_store", Context.MODE_PRIVATE)
+                    .getString("last_good_state_json", "") ?: ""
+            } catch (_: Throwable) {
+                ""
+            }
         }
 
         @JavascriptInterface
