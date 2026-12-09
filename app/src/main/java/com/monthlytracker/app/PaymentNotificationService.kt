@@ -27,10 +27,13 @@ class PaymentNotificationService : NotificationListenerService() {
         const val KEY_SELF_ALIASES = "self_aliases_json"
         const val KEY_LAST_DEDUP = "last_dedup_key"
         const val KEY_LAST_DEDUP_TIME = "last_dedup_time"
+        const val KEY_LAST_SOURCE_APP = "last_source_app"
+        const val KEY_LAST_SOURCE_TIME = "last_source_time"
         const val ACTION_NEW_EXPENSE = "com.monthlytracker.app.NEW_EXPENSE"
 
         private const val WECHAT_PKG = "com.tencent.mm"
         private const val ALIPAY_PKG = "com.eg.android.AlipayGphone"
+        private const val PDD_PKG = "com.xunmeng.pinduoduo"
         private val SMS_PKG_HINTS = listOf("mms", "messaging", "sms", "telephony", "contacts")
 
         private val IGNORE_KEYWORDS = listOf("验证码", "动态码", "校验码", "还款提醒", "账单已出", "转账过期未收")
@@ -60,6 +63,7 @@ class PaymentNotificationService : NotificationListenerService() {
             val sourceLabel = when {
                 pkg == WECHAT_PKG -> "微信"
                 pkg == ALIPAY_PKG -> "支付宝"
+                pkg == PDD_PKG -> "拼多多"
                 SMS_PKG_HINTS.any { pkg.lowercase(Locale.ROOT).contains(it) } ||
                     BANK_KEYWORDS.any { fullText.contains(it) } -> {
                     if (BANK_KEYWORDS.none { fullText.contains(it) }) return null
@@ -89,9 +93,19 @@ class PaymentNotificationService : NotificationListenerService() {
 
             val cleanBody = fullText.replace("微信支付", "").replace("支付宝", "").trim().take(30)
             val isGenericPayOnly = Regex("""^(?:已)?(?:支付|付款|消费|支出|扣款)[¥￥人民币RMB\s0-9.,元]*$""").matches(cleanBody)
-            val mealLbl = if (!isIncome && category == "food" && isGenericPayOnly) getMealPeriodLabel(amount) else null
+
+            // If generic WeChat/Alipay pay arrives within 35s of leaving Pinduoduo, inherit PDD shopping context
+            val lastSrc = prefs.getString(KEY_LAST_SOURCE_APP, "") ?: ""
+            val lastSrcAge = System.currentTimeMillis() - prefs.getLong(KEY_LAST_SOURCE_TIME, 0L)
+            val recentPdd = !isIncome && isGenericPayOnly && lastSrc == PDD_PKG && lastSrcAge in 0..35_000L
+
+            val finalCategory = if (recentPdd) "shopping" else category
+            val mealLbl = if (!isIncome && !recentPdd && finalCategory == "food" && isGenericPayOnly) getMealPeriodLabel(amount) else null
+            val isPddRefund = pkg == PDD_PKG && isIncome && fullText.contains("退款")
             val note = when {
                 isSelfTransfer -> "[内部互转] $cleanBody"
+                isPddRefund -> "[拼多多] 退款到账"
+                recentPdd -> "[拼多多·微信支付] 购物消费"
                 mealLbl != null -> "[$sourceLabel] $mealLbl"
                 else -> "[$sourceLabel] $cleanBody"
             }
@@ -102,9 +116,10 @@ class PaymentNotificationService : NotificationListenerService() {
                 put("type", txType)
                 put("date", dateStr)
                 put("amount", String.format(Locale.US, "%.2f", amount).toDouble())
-                put("category", category)
+                put("category", finalCategory)
                 put("note", note)
                 put("isInternalTransfer", isSelfTransfer)
+                put("isGenericNote", isGenericPayOnly)
                 put("createdAt", System.currentTimeMillis())
                 put("source", sourceLabel)
             }
@@ -301,7 +316,8 @@ class PaymentNotificationService : NotificationListenerService() {
             customDateStr: String? = null,
             persistentKey: String? = null,
             hasExactDate: Boolean = false,
-            bypassShortDedup: Boolean = false
+            bypassShortDedup: Boolean = false,
+            isEnrichment: Boolean = false
         ): JSONObject? {
             if (!persistentKey.isNullOrBlank() && hasSeenPersistentKey(context, persistentKey)) return null
             if (amount <= 0.0 || amount > 10_000_000.0) return null
@@ -334,10 +350,11 @@ class PaymentNotificationService : NotificationListenerService() {
                 put("note", note)
                 put("isInternalTransfer", isSelfTransfer)
                 put("hasExactDate", hasExactDate)
+                put("isEnrichment", isEnrichment)
                 put("createdAt", System.currentTimeMillis())
                 put("source", sourceLabel)
             }
-            val ok = enqueueExpense(context, obj, bypassShortDedup)
+            val ok = enqueueExpense(context, obj, bypassShortDedup || isEnrichment)
             if (ok && !persistentKey.isNullOrBlank()) {
                 markSeenPersistentKey(context, persistentKey)
             }
@@ -349,6 +366,69 @@ class PaymentNotificationService : NotificationListenerService() {
         const val ACTION_QUICK_ENTRY = "com.monthlytracker.app.QUICK_ENTRY"
         const val KEY_LAST_PROMPT = "last_prompt_key"
         const val KEY_LAST_PROMPT_TIME = "last_prompt_time"
+        const val AUTO_BOOKED_CHANNEL = "auto_booked_channel"
+        const val KEY_AUTO_BOOKED_NOTIF = "auto_booked_notif_enabled"
+        const val ACTION_EDIT_AUTO_TX = "com.monthlytracker.app.EDIT_AUTO_TX"
+        const val EXTRA_EDIT_TX_ID = "edit_tx_id"
+
+        fun isAutoBookedNotifEnabled(context: Context): Boolean {
+            return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean(KEY_AUTO_BOOKED_NOTIF, true)
+        }
+
+        fun setAutoBookedNotifEnabled(context: Context, enabled: Boolean) {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putBoolean(KEY_AUTO_BOOKED_NOTIF, enabled).apply()
+        }
+
+        fun showAutoBookedCorrectionNotif(context: Context, expense: JSONObject) {
+            if (!isAutoBookedNotifEnabled(context)) return
+            try {
+                val txId = expense.optString("id", "")
+                if (txId.isEmpty()) return
+                val amount = expense.optDouble("amount", 0.0)
+                if (amount <= 0.0) return
+                val txType = expense.optString("type", "expense")
+                val sign = if (txType == "income") "+" else "-"
+                val note = expense.optString("note", "自动记账").take(22)
+
+                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    val ch = NotificationChannel(
+                        AUTO_BOOKED_CHANNEL,
+                        "自动入账 1 秒纠偏提示",
+                        NotificationManager.IMPORTANCE_LOW
+                    ).apply {
+                        description = "自动记账成功后发一条静音轻提示，点一下即可修改分类或备注"
+                        setSound(null, null)
+                        enableVibration(false)
+                    }
+                    nm.createNotificationChannel(ch)
+                }
+                val openIntent = Intent(context, MainActivity::class.java).apply {
+                    action = ACTION_EDIT_AUTO_TX
+                    putExtra(EXTRA_EDIT_TX_ID, txId)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                }
+                val pi = PendingIntent.getActivity(
+                    context,
+                    (System.currentTimeMillis() % 10000).toInt() + 10000,
+                    openIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                val notification = NotificationCompat.Builder(context, AUTO_BOOKED_CHANNEL)
+                    .setSmallIcon(R.mipmap.ic_launcher)
+                    .setContentTitle("已自动记账：$note $sign¥${String.format(Locale.US, "%.2f", amount)}")
+                    .setContentText("点此 1 秒修改分类或备注")
+                    .setSilent(true)
+                    .setAutoCancel(true)
+                    .setPriority(NotificationCompat.PRIORITY_LOW)
+                    .setContentIntent(pi)
+                    .build()
+                nm.notify(20275, notification)
+            } catch (_: Throwable) {
+            }
+        }
 
         fun maybePromptQuickEntry(context: Context, pkg: String, title: String, content: String) {
             val fullText = "$title $content".replace(Regex("""\s+"""), " ").trim()
@@ -444,6 +524,7 @@ class PaymentNotificationService : NotificationListenerService() {
                 .putLong(KEY_LAST_DEDUP_TIME, now)
                 .apply()
             context.sendBroadcast(Intent(ACTION_NEW_EXPENSE).setPackage(context.packageName))
+            showAutoBookedCorrectionNotif(context, expense)
             return true
         }
     }

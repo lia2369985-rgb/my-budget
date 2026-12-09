@@ -496,6 +496,20 @@
       <button type="button" class="mini-primary-btn" id="postRecurringNowBtn">一键记入</button>
     </div>
 
+    <div id="backupReminderBar" class="recurring-alert" style="display:none;background:linear-gradient(135deg,rgba(245,158,11,0.12),rgba(15,118,110,0.08));border-color:rgba(245,158,11,0.35);">
+      <div class="recurring-alert-left">
+        <span class="ico" data-svg="backup"></span>
+        <div style="min-width:0;">
+          <div class="recurring-alert-text" id="backupReminderTitle">超过 30 天未备份数据</div>
+          <div class="recurring-alert-sub">一键发到微信文件传输助手保存，换机防丢账</div>
+        </div>
+      </div>
+      <div style="display:flex;gap:6px;flex-shrink:0;">
+        <button type="button" class="mini-primary-btn" id="quickShareBackupBannerBtn">发到微信</button>
+        <button type="button" class="mini-del-btn" id="dismissBackupBannerBtn">稍后</button>
+      </div>
+    </div>
+
     <div class="card">
       <div class="card-header">
         <div>
@@ -524,6 +538,21 @@
         <span><i class="legend-dot" style="background:#0F766E"></i>支出</span>
         <span><i class="legend-dot" style="background:#6366F1"></i>真实收入</span>
       </div>
+    </div>
+
+    <div class="card" id="periodOverviewCard">
+      <div class="card-header">
+        <div>
+          <div class="card-title">年度 / 学期账单总览</div>
+          <div class="card-sub" id="periodOverviewSub">汇总周期内总支出、真实收入与消费前三分类</div>
+        </div>
+        <div class="seg-control">
+          <button type="button" class="seg-btn active" data-period="year" id="periodYearBtn">本年</button>
+          <button type="button" class="seg-btn" data-period="spring" id="periodSpringBtn">春季</button>
+          <button type="button" class="seg-btn" data-period="fall" id="periodFallBtn">秋季</button>
+        </div>
+      </div>
+      <div id="periodOverviewBody"></div>
     </div>
 
     <div class="card">
@@ -600,6 +629,31 @@
           </div>
           <div class="manage-sub" style="line-height:1.6;">开启「无障碍读屏」后，打开微信收款页、退款页、转账成功页或账单详情页即可自动抓取金额与对方备注（仅本地识别、不读密码）。</div>
           <div id="accDebugLogBox" class="manage-sub" style="margin-top:6px;padding:6px 8px;border-radius:10px;background:var(--card-soft);white-space:pre-line;display:none;"></div>
+        </div>
+      </details>
+    </div>
+
+    <div class="card" id="widgetAndReminderCard">
+      <div class="card-header">
+        <div>
+          <div class="card-title">桌面小组件与实用提醒</div>
+          <div class="card-sub">按需自由开关，全部本地运行零额外耗电</div>
+        </div>
+        <span class="smart-badge" id="widgetStatusBadge">小组件未开</span>
+      </div>
+      <div class="tools-grid" style="margin-bottom:8px;">
+        <button type="button" class="tool-btn" id="toggleWidgetBtn" style="background:var(--primary);color:#fff;border-color:transparent;">开启桌面小组件</button>
+        <button type="button" class="tool-btn" id="pinWidgetBtn">一键添加到桌面</button>
+      </div>
+      <details class="clean-details">
+        <summary><span>展开预算预警、晚间提醒与纠偏提示开关</span><span>▾</span></summary>
+        <div style="margin-top:8px;display:flex;flex-direction:column;gap:8px;">
+          <div class="tools-grid">
+            <button type="button" class="tool-btn" id="toggleBudgetAlertBtn">预算 80%/100% 预警：开</button>
+            <button type="button" class="tool-btn" id="toggleDailyRemindBtn">每晚 21:30 提醒：关</button>
+          </div>
+          <button type="button" class="tool-btn" id="toggleAutoNotifBtn" style="width:100%;">自动入账 1 秒纠偏轻提示：开</button>
+          <div class="manage-sub" style="line-height:1.5;">• 桌面小组件开启后实时同步本月已花/剩余预算，关闭则停止刷新。<br>• 自动入账轻提示静音显示在通知栏，点一下直接打开该笔账单改分类。</div>
         </div>
       </details>
     </div>
@@ -685,6 +739,9 @@
         <button type="button" class="tool-btn" id="exportCsvBtn"><span class="ico" data-svg="download"></span><span>导出本月 CSV</span></button>
         <button type="button" class="tool-btn" id="exportJsonBtn"><span class="ico" data-svg="backup"></span><span>导出完整备份</span></button>
         <button type="button" class="tool-btn" id="importJsonBtn"><span class="ico" data-svg="restore"></span><span>恢复 JSON 备份</span></button>
+      </div>
+      <div style="margin-top:8px;">
+        <button type="button" class="tool-btn" id="shareBackupBtn" style="width:100%;background:var(--primary);color:#fff;border-color:transparent;">一键分享备份到微信（防换机丢账）</button>
       </div>
       <div style="margin-top:10px;">
         <button type="button" class="tool-btn danger-btn" id="resetAllBtn" style="width:100%;">清空全部账单（重新开始）</button>
@@ -1457,18 +1514,31 @@
           const itemDate = item.date || today;
           const exact = Boolean(item.hasExactDate);
 
-          if (exact) {
-            // Check if a recent auto-entry with same type & amount was recorded today without exact date -> update its date in-place!
-            const matchIdx = state.transactions.findIndex(t =>
-              t && String(t.id || "").startsWith("auto_") &&
-              (t.type || "expense") === txType &&
-              Math.abs(Number(t.amount) - amt) < 0.001 &&
-              !t.hasExactDate &&
-              (t.date === today || Math.abs(Date.now() - (t.createdAt || 0)) < 24 * 3600 * 1000)
-            );
+          const isEnrich = Boolean(item.isEnrichment);
+          if (isEnrich || exact) {
+            // In-place upgrade: if a recent auto-entry with same type & amount exists (e.g. generic WeChat Pay notification),
+            // upgrade its category, real merchant/product note, and exact date without creating a duplicate!
+            const matchIdx = state.transactions.findIndex(t => {
+              if (!t || !String(t.id || "").startsWith("auto_")) return false;
+              if ((t.type || "expense") !== txType) return false;
+              if (Math.abs(Number(t.amount) - amt) >= 0.001) return false;
+              const within24h = (t.date === today || Math.abs(Date.now() - (t.createdAt || 0)) < 24 * 3600 * 1000);
+              if (!within24h) return false;
+              if (isEnrich && (t.isGenericNote || String(t.note || "").includes("消费") || String(t.note || "").includes("微信支付") || String(t.note || "").includes("购物消费"))) return true;
+              if (exact && !t.hasExactDate) return true;
+              return false;
+            });
             if (matchIdx >= 0) {
-              state.transactions[matchIdx].date = itemDate;
-              state.transactions[matchIdx].hasExactDate = true;
+              const target = state.transactions[matchIdx];
+              if (exact) {
+                target.date = itemDate;
+                target.hasExactDate = true;
+              }
+              if (isEnrich) {
+                if (item.category) target.category = item.category;
+                if (item.note) target.note = item.note;
+                target.isGenericNote = false;
+              }
               fixedCount++;
               return;
             }
@@ -1483,6 +1553,7 @@
             note: item.note || "自动记账",
             isInternalTransfer: Boolean(item.isInternalTransfer),
             hasExactDate: exact,
+            isGenericNote: Boolean(item.isGenericNote),
             createdAt: item.createdAt || Date.now()
           });
           addedCount++;
@@ -1695,6 +1766,9 @@
     renderFilterBar();
     renderTxList(monthTxs);
     renderTrendChart();
+    if (typeof renderPeriodOverview === "function") renderPeriodOverview();
+    if (typeof syncWidgetAndBudgetAlerts === "function") syncWidgetAndBudgetAlerts();
+    if (typeof updateBackupReminderBanner === "function") updateBackupReminderBanner();
     renderCategories(statsType === "expense" ? expTxs : realIncTxs, statsType === "expense" ? totalExp : totalRealInc);
     renderDailyChart(expTxs, daysInMonth);
     renderSettingsLists();
@@ -2405,6 +2479,299 @@
   syncSmartRulesToNative();
   if (window.syncAutoExpenses) window.syncAutoExpenses();
   if (window.checkPendingQuickDraft) window.checkPendingQuickDraft();
+
+  /* ===== v2.6.0: 年度/学期总览 + 可开关桌面小组件 + 预算预警 + 每日提醒 + 1秒纠偏 + 备份分享 ===== */
+  let activePeriodMode = "year";
+
+  function renderPeriodOverview() {
+    const box = document.getElementById("periodOverviewBody");
+    const sub = document.getElementById("periodOverviewSub");
+    if (!box) return;
+    const y = viewYear;
+    let label = `${y} 全年`;
+    let monthCount = 12;
+    let filtered = [];
+    if (activePeriodMode === "year") {
+      filtered = state.transactions.filter(t => String(t.date || "").startsWith(`${y}-`));
+      label = `${y}年 全年`;
+      monthCount = (y === now.getFullYear()) ? Math.max(1, now.getMonth() + 1) : 12;
+    } else if (activePeriodMode === "spring") {
+      // 春季学期：2月-7月
+      filtered = state.transactions.filter(t => {
+        const p = String(t.date || "").split("-");
+        const ty = Number(p[0]), tm = Number(p[1]);
+        return ty === y && tm >= 2 && tm <= 7;
+      });
+      label = `${y}年 春季学期（2–7月）`;
+      monthCount = 6;
+    } else {
+      // 秋季学期：当年8月-12月 + 次年1月
+      filtered = state.transactions.filter(t => {
+        const p = String(t.date || "").split("-");
+        const ty = Number(p[0]), tm = Number(p[1]);
+        return (ty === y && tm >= 8) || (ty === y + 1 && tm === 1);
+      });
+      label = `${y}年 秋季学期（8–次年1月）`;
+      monthCount = 6;
+    }
+    if (sub) sub.textContent = `${label} · 共 ${filtered.length} 笔记录`;
+
+    const exps = filtered.filter(t => (t.type || "expense") === "expense" && !t.isInternalTransfer);
+    const incs = filtered.filter(t => t.type === "income" && !isNonIncomeTx(t));
+    const totExp = exps.reduce((s, t) => s + Number(t.amount || 0), 0);
+    const totInc = incs.reduce((s, t) => s + Number(t.amount || 0), 0);
+    const net = totInc - totExp;
+    const avgMonth = totExp / Math.max(1, monthCount);
+
+    const catMap = {};
+    exps.forEach(t => {
+      const cid = t.category || "other";
+      catMap[cid] = (catMap[cid] || 0) + Number(t.amount || 0);
+    });
+    const topCats = Object.entries(catMap).sort((a, b) => b[1] - a[1]).slice(0, 3);
+    const allCats = getExpenseCats();
+    const catBars = topCats.length === 0
+      ? `<div class="manage-sub" style="margin-top:8px;">该周期暂无支出记录</div>`
+      : topCats.map(([cid, val]) => {
+          const cObj = allCats.find(c => c.id === cid) || { name: cid, color: "#0F766E" };
+          const pct = totExp > 0 ? Math.round((val / totExp) * 100) : 0;
+          return `<div style="margin-top:8px;">
+            <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:3px;">
+              <span>${escapeHtml(cObj.name)}</span>
+              <span style="font-weight:700;">${state.currency}${val.toFixed(2)}（${pct}%）</span>
+            </div>
+            <div style="height:6px;background:var(--card-soft);border-radius:999px;overflow:hidden;">
+              <div style="height:100%;width:${pct}%;background:${cObj.color || '#0F766E'};border-radius:999px;"></div>
+            </div>
+          </div>`;
+        }).join("");
+
+    box.innerHTML = `
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:4px;">
+        <div style="background:var(--card-soft);padding:10px;border-radius:12px;">
+          <div style="font-size:11px;color:var(--muted);">总支出</div>
+          <div style="font-size:15px;font-weight:800;margin-top:2px;">${state.currency}${totExp.toFixed(0)}</div>
+        </div>
+        <div style="background:var(--card-soft);padding:10px;border-radius:12px;">
+          <div style="font-size:11px;color:var(--muted);">真实收入</div>
+          <div style="font-size:15px;font-weight:800;margin-top:2px;color:#6366F1;">${state.currency}${totInc.toFixed(0)}</div>
+        </div>
+        <div style="background:var(--card-soft);padding:10px;border-radius:12px;">
+          <div style="font-size:11px;color:var(--muted);">月均消费</div>
+          <div style="font-size:15px;font-weight:800;margin-top:2px;color:#0F766E;">${state.currency}${avgMonth.toFixed(0)}</div>
+        </div>
+      </div>
+      <div style="font-size:12px;color:var(--muted);margin-top:8px;">周期结余：<strong style="color:${net >= 0 ? '#0F766E' : '#EF4444'};">${net >= 0 ? '+' : ''}${state.currency}${net.toFixed(2)}</strong></div>
+      ${catBars}
+    `;
+  }
+
+  ["periodYearBtn", "periodSpringBtn", "periodFallBtn"].forEach(id => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener("click", () => {
+      activePeriodMode = el.getAttribute("data-period") || "year";
+      document.querySelectorAll("#periodOverviewCard .seg-btn").forEach(b => b.classList.toggle("active", b === el));
+      renderPeriodOverview();
+    });
+  });
+
+  function syncWidgetAndBudgetAlerts() {
+    try {
+      const mTxs = getMonthTransactions(curY, curM);
+      const expTxs = mTxs.filter(t => (t.type || "expense") === "expense" && !t.isInternalTransfer);
+      const monthSpent = expTxs.reduce((s, t) => s + Number(t.amount || 0), 0);
+      const todayKey = todayStr();
+      const todaySpent = expTxs.filter(t => t.date === todayKey).reduce((s, t) => s + Number(t.amount || 0), 0);
+      const budget = Number(state.budget || 0);
+      const remain = budget - monthSpent;
+      const curSym = state.currency || "¥";
+
+      if (window.AndroidBridge && window.AndroidBridge.syncWidgetSummary) {
+        const remainText = budget > 0
+          ? (remain >= 0 ? `剩余预算 ${curSym}${remain.toFixed(2)}` : `已超支 ${curSym}${Math.abs(remain).toFixed(2)}`)
+          : `未设置月度预算`;
+        window.AndroidBridge.syncWidgetSummary(
+          `${curM}月`,
+          `${curSym}${monthSpent.toFixed(2)}`,
+          remainText,
+          `今日 ${curSym}${todaySpent.toFixed(2)}`
+        );
+      }
+
+      // Budget 80% / 100% alert check (once per month per threshold)
+      if (state.budgetAlertEnabled === false || budget <= 0 || state.isDemo) return;
+      const pct = (monthSpent / budget) * 100;
+      const ymKey = `${curY}-${String(curM).padStart(2, "0")}`;
+      if (!state.budgetAlertSent) state.budgetAlertSent = {};
+      if (pct >= 100 && !state.budgetAlertSent[`${ymKey}_100`]) {
+        state.budgetAlertSent[`${ymKey}_100`] = true;
+        saveState();
+        const title = `本月预算已超支 ${curSym}${Math.abs(remain).toFixed(2)}`;
+        const body = `${curM}月已消费 ${curSym}${monthSpent.toFixed(2)}（预算 ${curSym}${budget.toFixed(0)}），注意控制开支`;
+        if (window.AndroidBridge && window.AndroidBridge.showBudgetAlert) {
+          window.AndroidBridge.showBudgetAlert(title, body);
+        } else {
+          showToast(title);
+        }
+      } else if (pct >= 80 && !state.budgetAlertSent[`${ymKey}_80`]) {
+        state.budgetAlertSent[`${ymKey}_80`] = true;
+        saveState();
+        const title = `本月预算已使用 ${Math.round(pct)}%`;
+        const body = `${curM}月已消费 ${curSym}${monthSpent.toFixed(2)}，剩余可用 ${curSym}${Math.max(0, remain).toFixed(2)}`;
+        if (window.AndroidBridge && window.AndroidBridge.showBudgetAlert) {
+          window.AndroidBridge.showBudgetAlert(title, body);
+        } else {
+          showToast(title);
+        }
+      }
+    } catch (e) {}
+  }
+
+  let backupBannerDismissed = false;
+  function updateBackupReminderBanner() {
+    const bar = document.getElementById("backupReminderBar");
+    if (!bar) return;
+    if (backupBannerDismissed || state.isDemo || (state.transactions || []).length < 5) {
+      bar.style.display = "none";
+      return;
+    }
+    const last = Number(state.lastBackupAt || 0);
+    const days = last > 0 ? Math.floor((Date.now() - last) / (24 * 3600 * 1000)) : 999;
+    if (days >= 30) {
+      const tEl = document.getElementById("backupReminderTitle");
+      if (tEl) tEl.textContent = last > 0 ? `已 ${days} 天未备份账单数据` : `还未备份过账单数据`;
+      bar.style.display = "flex";
+    } else {
+      bar.style.display = "none";
+    }
+  }
+
+  function triggerShareBackup() {
+    state.lastBackupAt = Date.now();
+    saveState();
+    updateBackupReminderBanner();
+    const fname = `月度记账本_备份_${todayStr()}.json`;
+    const payload = JSON.stringify(state, null, 2);
+    if (window.AndroidBridge && window.AndroidBridge.shareBackupFile) {
+      window.AndroidBridge.shareBackupFile(fname, payload);
+    } else {
+      downloadFile(fname, payload);
+    }
+  }
+
+  const shareBackupBtn = document.getElementById("shareBackupBtn");
+  if (shareBackupBtn) shareBackupBtn.addEventListener("click", triggerShareBackup);
+  const quickShareBannerBtn = document.getElementById("quickShareBackupBannerBtn");
+  if (quickShareBannerBtn) quickShareBannerBtn.addEventListener("click", triggerShareBackup);
+  const dismissBackupBtn = document.getElementById("dismissBackupBannerBtn");
+  if (dismissBackupBtn) dismissBackupBtn.addEventListener("click", () => {
+    backupBannerDismissed = true;
+    updateBackupReminderBanner();
+  });
+
+  function refreshWidgetAndReminderUI() {
+    const wOn = (window.AndroidBridge && window.AndroidBridge.isWidgetEnabled) ? window.AndroidBridge.isWidgetEnabled() : false;
+    const wBadge = document.getElementById("widgetStatusBadge");
+    const wBtn = document.getElementById("toggleWidgetBtn");
+    if (wBadge) {
+      wBadge.textContent = wOn ? "小组件已开" : "小组件未开";
+      wBadge.className = wOn ? "smart-badge on" : "smart-badge";
+    }
+    if (wBtn) {
+      wBtn.textContent = wOn ? "关闭桌面小组件" : "开启桌面小组件";
+      wBtn.style.background = wOn ? "var(--card-soft)" : "var(--primary)";
+      wBtn.style.color = wOn ? "var(--text)" : "#fff";
+    }
+
+    const bOn = state.budgetAlertEnabled !== false;
+    const bBtn = document.getElementById("toggleBudgetAlertBtn");
+    if (bBtn) bBtn.textContent = `预算 80%/100% 预警：${bOn ? "开" : "关"}`;
+
+    const dOn = (window.AndroidBridge && window.AndroidBridge.isDailyReminderEnabled) ? window.AndroidBridge.isDailyReminderEnabled() : false;
+    const dBtn = document.getElementById("toggleDailyRemindBtn");
+    if (dBtn) dBtn.textContent = `每晚 21:30 提醒：${dOn ? "开" : "关"}`;
+
+    const aOn = (window.AndroidBridge && window.AndroidBridge.isAutoBookedNotifEnabled) ? window.AndroidBridge.isAutoBookedNotifEnabled() : true;
+    const aBtn = document.getElementById("toggleAutoNotifBtn");
+    if (aBtn) aBtn.textContent = `自动入账 1 秒纠偏轻提示：${aOn ? "开" : "关"}`;
+  }
+
+  const toggleWidgetBtn = document.getElementById("toggleWidgetBtn");
+  if (toggleWidgetBtn) toggleWidgetBtn.addEventListener("click", () => {
+    if (window.AndroidBridge && window.AndroidBridge.toggleWidget) {
+      const cur = window.AndroidBridge.isWidgetEnabled();
+      window.AndroidBridge.toggleWidget(!cur);
+      if (!cur) syncWidgetAndBudgetAlerts();
+      refreshWidgetAndReminderUI();
+    } else {
+      showToast("请在安卓 App 内开启桌面小组件");
+    }
+  });
+
+  const pinWidgetBtn = document.getElementById("pinWidgetBtn");
+  if (pinWidgetBtn) pinWidgetBtn.addEventListener("click", () => {
+    if (window.AndroidBridge && window.AndroidBridge.pinWidgetToHome) {
+      window.AndroidBridge.pinWidgetToHome();
+      syncWidgetAndBudgetAlerts();
+      refreshWidgetAndReminderUI();
+    } else {
+      showToast("请在安卓 App 内使用添加到桌面功能");
+    }
+  });
+
+  const toggleBudgetAlertBtn = document.getElementById("toggleBudgetAlertBtn");
+  if (toggleBudgetAlertBtn) toggleBudgetAlertBtn.addEventListener("click", () => {
+    state.budgetAlertEnabled = (state.budgetAlertEnabled === false);
+    saveState();
+    refreshWidgetAndReminderUI();
+    showToast(state.budgetAlertEnabled ? "已开启预算 80%/100% 预警" : "已关闭预算超支预警");
+  });
+
+  const toggleDailyRemindBtn = document.getElementById("toggleDailyRemindBtn");
+  if (toggleDailyRemindBtn) toggleDailyRemindBtn.addEventListener("click", () => {
+    if (window.AndroidBridge && window.AndroidBridge.toggleDailyReminder) {
+      const cur = window.AndroidBridge.isDailyReminderEnabled();
+      window.AndroidBridge.toggleDailyReminder(!cur);
+      refreshWidgetAndReminderUI();
+    } else {
+      showToast("请在安卓 App 内开启每日提醒");
+    }
+  });
+
+  const toggleAutoNotifBtn = document.getElementById("toggleAutoNotifBtn");
+  if (toggleAutoNotifBtn) toggleAutoNotifBtn.addEventListener("click", () => {
+    if (window.AndroidBridge && window.AndroidBridge.toggleAutoBookedNotif) {
+      const cur = window.AndroidBridge.isAutoBookedNotifEnabled();
+      window.AndroidBridge.toggleAutoBookedNotif(!cur);
+      refreshWidgetAndReminderUI();
+    } else {
+      showToast("请在安卓 App 内设置自动入账提示");
+    }
+  });
+
+  window.checkPendingNativeAction = function () {
+    if (!window.AndroidBridge || !window.AndroidBridge.consumePendingNativeAction) return;
+    try {
+      const raw = window.AndroidBridge.consumePendingNativeAction();
+      if (!raw) return;
+      const act = JSON.parse(raw);
+      if (act.action === "open_add") {
+        openTxModal(null);
+      } else if (act.action === "edit_tx" && act.txId) {
+        if (window.syncAutoExpenses) window.syncAutoExpenses();
+        const found = state.transactions.find(t => t && t.id === act.txId);
+        if (found) {
+          openTxModal(found);
+          showToast("已定位该笔自动记账，可直接修改分类或备注");
+        }
+      }
+    } catch (e) {}
+  };
+
+  refreshWidgetAndReminderUI();
+  if (window.checkPendingNativeAction) window.checkPendingNativeAction();
+
 })();
 </script>
 </body>

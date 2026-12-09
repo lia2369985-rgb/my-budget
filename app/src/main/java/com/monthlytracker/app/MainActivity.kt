@@ -3,6 +3,9 @@ package com.monthlytracker.app
 import android.annotation.SuppressLint
 import android.Manifest
 import android.app.Activity
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import androidx.core.app.NotificationCompat
 import android.content.pm.PackageManager
 import android.os.Build
 import android.content.BroadcastReceiver
@@ -52,6 +55,26 @@ class MainActivity : AppCompatActivity() {
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private var pendingExportContent: String? = null
     private var pageReady = false
+    @Volatile
+    private var pendingNativeActionJson: String = ""
+
+    private fun captureLaunchIntent(intent: Intent?) {
+        val act = intent?.action ?: return
+        when (act) {
+            BudgetWidgetProvider.ACTION_OPEN_ADD_MODAL -> {
+                pendingNativeActionJson = JSONObject().put("action", "open_add").toString()
+            }
+            PaymentNotificationService.ACTION_EDIT_AUTO_TX -> {
+                val txId = intent.getStringExtra(PaymentNotificationService.EXTRA_EDIT_TX_ID).orEmpty()
+                if (txId.isNotEmpty()) {
+                    pendingNativeActionJson = JSONObject()
+                        .put("action", "edit_tx")
+                        .put("txId", txId)
+                        .toString()
+                }
+            }
+        }
+    }
 
     private val notifPermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -72,6 +95,7 @@ class MainActivity : AppCompatActivity() {
             if (pageReady) {
                 webView.evaluateJavascript("window.syncAutoExpenses && window.syncAutoExpenses()", null)
                 webView.evaluateJavascript("window.checkPendingQuickDraft && window.checkPendingQuickDraft()", null)
+            webView.evaluateJavascript("window.checkPendingNativeAction && window.checkPendingNativeAction()", null)
             }
         }
     }
@@ -237,14 +261,18 @@ class MainActivity : AppCompatActivity() {
         if (KeepAliveService.isEnabled(this)) {
             KeepAliveService.setEnabled(this, true)
         }
+        captureLaunchIntent(intent)
         webView.loadUrl("https://appassets.androidplatform.net/assets/index.html")
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        captureLaunchIntent(intent)
         if (pageReady) {
+            webView.evaluateJavascript("window.syncAutoExpenses && window.syncAutoExpenses()", null)
             webView.evaluateJavascript("window.checkPendingQuickDraft && window.checkPendingQuickDraft()", null)
+            webView.evaluateJavascript("window.checkPendingNativeAction && window.checkPendingNativeAction()", null)
         }
     }
 
@@ -723,6 +751,126 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }.start()
+        }
+
+        @JavascriptInterface
+        fun consumePendingNativeAction(): String {
+            val out = pendingNativeActionJson
+            pendingNativeActionJson = ""
+            return out
+        }
+
+        @JavascriptInterface
+        fun isWidgetEnabled(): Boolean = BudgetWidgetProvider.isEnabled(this@MainActivity)
+
+        @JavascriptInterface
+        fun toggleWidget(enable: Boolean) {
+            BudgetWidgetProvider.setEnabled(this@MainActivity, enable)
+            runOnUiThread {
+                Toast.makeText(
+                    this@MainActivity,
+                    if (enable) "桌面小组件已开启（可点击下方按钮一键添加到桌面）" else "桌面小组件已关闭",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+
+        @JavascriptInterface
+        fun pinWidgetToHome() {
+            runOnUiThread {
+                BudgetWidgetProvider.setEnabled(this@MainActivity, true)
+                val ok = BudgetWidgetProvider.requestPinWidget(this@MainActivity)
+                if (!ok) {
+                    Toast.makeText(
+                        this@MainActivity,
+                        "请长按手机桌面空白处 → 原子组件/小组件 → 添加「月度记账本」",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun syncWidgetSummary(monthLabel: String, spentStr: String, remainStr: String, todayStr: String) {
+            BudgetWidgetProvider.saveSummaryAndRefresh(this@MainActivity, monthLabel, spentStr, remainStr, todayStr)
+        }
+
+        @JavascriptInterface
+        fun isDailyReminderEnabled(): Boolean = DailyReminderReceiver.isEnabled(this@MainActivity)
+
+        @JavascriptInterface
+        fun toggleDailyReminder(enable: Boolean) {
+            DailyReminderReceiver.setEnabled(this@MainActivity, enable)
+            runOnUiThread {
+                Toast.makeText(
+                    this@MainActivity,
+                    if (enable) "已开启每晚 21:30 记账轻提醒" else "已关闭每日记账提醒",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+
+        @JavascriptInterface
+        fun isAutoBookedNotifEnabled(): Boolean = PaymentNotificationService.isAutoBookedNotifEnabled(this@MainActivity)
+
+        @JavascriptInterface
+        fun toggleAutoBookedNotif(enable: Boolean) {
+            PaymentNotificationService.setAutoBookedNotifEnabled(this@MainActivity, enable)
+            runOnUiThread {
+                Toast.makeText(
+                    this@MainActivity,
+                    if (enable) "已开启自动入账 1 秒纠偏轻提示" else "已关闭自动入账轻提示",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+
+        @JavascriptInterface
+        fun showBudgetAlert(title: String, body: String) {
+            try {
+                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    val ch = NotificationChannel(
+                        "budget_alert_channel",
+                        "月度预算超支预警",
+                        NotificationManager.IMPORTANCE_DEFAULT
+                    ).apply {
+                        description = "本月支出达到预算 80% 或 100% 时发送本地提醒"
+                    }
+                    nm.createNotificationChannel(ch)
+                }
+                val notification = NotificationCompat.Builder(this@MainActivity, "budget_alert_channel")
+                    .setSmallIcon(R.mipmap.ic_launcher)
+                    .setContentTitle(title)
+                    .setContentText(body)
+                    .setAutoCancel(true)
+                    .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                    .build()
+                nm.notify(20278, notification)
+            } catch (_: Throwable) {
+            }
+        }
+
+        @JavascriptInterface
+        fun shareBackupFile(filename: String, content: String) {
+            runOnUiThread {
+                try {
+                    val safeName = filename.replace(Regex("[^a-zA-Z0-9._\\-\\u4e00-\\u9fa5]"), "_")
+                    val dir = File(cacheDir, "exports").apply { mkdirs() }
+                    val outFile = File(dir, safeName)
+                    outFile.writeText(content, Charsets.UTF_8)
+                    val uri = FileProvider.getUriForFile(this@MainActivity, "$packageName.fileprovider", outFile)
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "application/json"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        putExtra(Intent.EXTRA_SUBJECT, "月度记账本数据备份")
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    startActivity(Intent.createChooser(shareIntent, "发送备份到微信 / 其他应用"))
+                } catch (e: Exception) {
+                    Toast.makeText(this@MainActivity, "分享备份失败：${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
         }
     }
 }

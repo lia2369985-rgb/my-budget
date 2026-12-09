@@ -1,7 +1,10 @@
 package com.monthlytracker.app
 
 import android.accessibilityservice.AccessibilityService
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
@@ -13,11 +16,42 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
 class WeChatAccessibilityService : AccessibilityService() {
 
-    private var lastScanTime = 0L
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val parseExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+
+    @Volatile
+    private var isScreenOn: Boolean = true
+
+    @Volatile
+    private var currentPkg: String = ""
+
+    @Volatile
+    private var currentClassName: String = ""
+
+    private var screenReceiverRegistered: Boolean = false
+
+    private val screenStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> {
+                    isScreenOn = false
+                    mainHandler.removeCallbacks(debouncedScanRunnable)
+                }
+                Intent.ACTION_SCREEN_ON -> {
+                    isScreenOn = true
+                }
+            }
+        }
+    }
+
+    private val debouncedScanRunnable = Runnable {
+        performDebouncedScan()
+    }
 
     private data class ScreenNode(
         val text: String,
@@ -28,8 +62,39 @@ class WeChatAccessibilityService : AccessibilityService() {
     companion object {
         private const val WECHAT_PKG = "com.tencent.mm"
         private const val ALIPAY_PKG = "com.eg.android.AlipayGphone"
-        private const val SCAN_DEBOUNCE_MS = 700L
+        private const val PDD_PKG = "com.xunmeng.pinduoduo"
+        private const val DEBOUNCE_DELAY_MS = 380L
         const val KEY_DEBUG_LOGS = "acc_debug_logs"
+
+        // High-frequency non-payment UI classes where we can skip immediately with 0 Binder calls
+        private val IGNORED_CLASS_KEYWORDS = listOf(
+            "SnsTimeLine",     // 微信朋友圈
+            "SnsUpload",       // 发朋友圈
+            "SnsBrowse",       // 朋友圈看图
+            "SnsComment",      // 朋友圈评论
+            "Finder",          // 微信视频号
+            "AppBrand",        // 微信小程序
+            "ImageGallery",    // 微信看图/视频
+            "VideoActivity",   // 语音/视频通话
+            "Voip",            // 语音/视频通话
+            "WebViewUI",       // 公众号文章/普通网页
+            "FTSMainUI",       // 微信搜索
+            "ShortVideo",      // 短视频
+            "LivePlayer"       // 直播
+        )
+
+        // Lightweight native text anchors checked before full tree traversal
+        private val FAST_ANCHORS = arrayOf(
+            "¥", "￥",
+            "已收款", "已收钱", "已被接收", "已退还",
+            "支付成功", "付款成功", "账单详情", "交易单号", "退款", "已转账"
+        )
+
+        // Strict payment-result / refund anchors for Pinduoduo (never trigger on product browsing pages!)
+        private val PDD_FAST_ANCHORS = arrayOf(
+            "拼团中", "拼单成功", "待发货", "支付成功", "付款成功", "实付：",
+            "退款成功", "退款详情", "已原路退回", "退款已到账", "返现已到账"
+        )
 
         private val UI_NOISE = setOf(
             "完成", "返回", "关闭", "确定", "知道了", "查看账单", "账单详情", "支付成功", "付款成功",
@@ -47,21 +112,126 @@ class WeChatAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         try {
             super.onServiceConnected()
+            registerScreenReceiver()
         } catch (_: Throwable) {
+        }
+    }
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        cleanupRuntime()
+        return super.onUnbind(intent)
+    }
+
+    override fun onDestroy() {
+        cleanupRuntime()
+        try {
+            parseExecutor.shutdownNow()
+        } catch (_: Throwable) {
+        }
+        super.onDestroy()
+    }
+
+    private fun registerScreenReceiver() {
+        if (screenReceiverRegistered) return
+        try {
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_SCREEN_ON)
+            }
+            registerReceiver(screenStateReceiver, filter)
+            screenReceiverRegistered = true
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun cleanupRuntime() {
+        mainHandler.removeCallbacks(debouncedScanRunnable)
+        if (screenReceiverRegistered) {
+            try {
+                unregisterReceiver(screenStateReceiver)
+            } catch (_: Throwable) {
+            }
+            screenReceiverRegistered = false
         }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         try {
-            if (event == null) return
+            if (!isScreenOn || event == null) return
             val pkg = event.packageName?.toString() ?: return
-            if (pkg != WECHAT_PKG && pkg != ALIPAY_PKG) return
+            if (pkg != WECHAT_PKG && pkg != ALIPAY_PKG && pkg != PDD_PKG) return
+            currentPkg = pkg
+            if (pkg == PDD_PKG) {
+                getSharedPreferences(PaymentNotificationService.PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString(PaymentNotificationService.KEY_LAST_SOURCE_APP, PDD_PKG)
+                    .putLong(PaymentNotificationService.KEY_LAST_SOURCE_TIME, System.currentTimeMillis())
+                    .apply()
+            }
 
-            val now = System.currentTimeMillis()
-            if (now - lastScanTime < SCAN_DEBOUNCE_MS) return
-            lastScanTime = now
+            // Track Activity/Dialog className on window state changes
+            if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                val cls = event.className?.toString().orEmpty()
+                if (cls.isNotEmpty() &&
+                    !cls.startsWith("android.widget.") &&
+                    !cls.startsWith("android.view.")
+                ) {
+                    currentClassName = cls
+                }
+            }
+
+            // Fast-skip known non-payment high-frequency screens (0 Binder calls)
+            val clsNow = currentClassName
+            if (clsNow.isNotEmpty() && isIgnoredClass(clsNow)) {
+                mainHandler.removeCallbacks(debouncedScanRunnable)
+                return
+            }
+
+            // True trailing debounce: cancel rapid scrolling/typing bursts and scan once UI settles
+            mainHandler.removeCallbacks(debouncedScanRunnable)
+            mainHandler.postDelayed(debouncedScanRunnable, DEBOUNCE_DELAY_MS)
+        } catch (_: Throwable) {
+        }
+    }
+
+    override fun onInterrupt() {
+        mainHandler.removeCallbacks(debouncedScanRunnable)
+    }
+
+    private fun isIgnoredClass(cls: String): Boolean {
+        for (kw in IGNORED_CLASS_KEYWORDS) {
+            if (cls.contains(kw, ignoreCase = true)) return true
+        }
+        return false
+    }
+
+    private fun hasPaymentAnchor(root: AccessibilityNodeInfo, pkg: String): Boolean {
+        val anchors = if (pkg == PDD_PKG) PDD_FAST_ANCHORS else FAST_ANCHORS
+        for (anchor in anchors) {
+            val found = try {
+                root.findAccessibilityNodeInfosByText(anchor)
+            } catch (_: Throwable) {
+                null
+            }
+            if (!found.isNullOrEmpty()) return true
+        }
+        return false
+    }
+
+    private fun performDebouncedScan() {
+        try {
+            if (!isScreenOn) return
+            val pkg = currentPkg
+            if (pkg != WECHAT_PKG && pkg != ALIPAY_PKG && pkg != PDD_PKG) return
+            if (currentClassName.isNotEmpty() && isIgnoredClass(currentClassName)) return
 
             val root = try { rootInActiveWindow } catch (_: Throwable) { null } ?: return
+            val rootPkg = root.packageName?.toString() ?: pkg
+            if (rootPkg != WECHAT_PKG && rootPkg != ALIPAY_PKG && rootPkg != PDD_PKG) return
+
+            // Fast native anchor check: exit immediately on plain chat / browsing pages without tree recursion
+            if (!hasPaymentAnchor(root, rootPkg)) return
+
             val nodes = ArrayList<ScreenNode>(80)
             collectNodes(root, nodes, 220)
             if (nodes.size < 2) return
@@ -70,17 +240,25 @@ class WeChatAccessibilityService : AccessibilityService() {
             val screenW = dm.widthPixels.coerceAtLeast(720)
             val screenH = dm.heightPixels.coerceAtLeast(1280)
 
-            val isChatWindow = isWeChatChatScreen(pkg, nodes, screenH)
-            if (isChatWindow) {
-                parsePrivateChatTransfer(nodes, screenW, screenH)
-            } else {
-                parseDetailScreen(pkg, nodes.map { it.text })
+            // Snapshot is pure data; offload regex parsing & storage writes to background single thread
+            parseExecutor.execute {
+                try {
+                    if (rootPkg == PDD_PKG) {
+                        parsePinduoduoOrderScreen(nodes, screenH)
+                    } else {
+                        val isChatWindow = isWeChatChatScreen(rootPkg, nodes, screenH)
+                        if (isChatWindow) {
+                            parsePrivateChatTransfer(nodes, screenW, screenH)
+                        } else {
+                            parseDetailScreen(rootPkg, nodes.map { it.text })
+                        }
+                    }
+                } catch (_: Throwable) {
+                }
             }
         } catch (_: Throwable) {
         }
     }
-
-    override fun onInterrupt() {}
 
     private fun collectNodes(node: AccessibilityNodeInfo?, out: MutableList<ScreenNode>, limit: Int) {
         if (node == null || out.size >= limit) return
@@ -254,31 +432,126 @@ class WeChatAccessibilityService : AccessibilityService() {
         }
     }
 
+
+    private fun parsePinduoduoOrderScreen(nodes: List<ScreenNode>, screenH: Int) {
+        val texts = nodes.map { it.text }
+        val joined = texts.joinToString(" ")
+        if (Regex("输入支付密码|请输入支付密码|验证指纹|面容支付|立即支付|确认支付|去支付|待付款|免密支付开通").containsMatchIn(joined)) return
+
+        val isRefund = Regex("退款成功|退款详情|已全额退款|已原路退回|退款已到账|退回多多钱包|返现已到账").containsMatchIn(joined)
+        val isPaidOrder = Regex("拼团中|拼单成功|待发货|已发货|待收货|支付成功|付款成功|交易成功").containsMatchIn(joined)
+        val hasOrderAnchor = Regex("实付|订单编号|退款金额|已退回|返现已到账").containsMatchIn(joined)
+        if ((!isRefund && !isPaidOrder) || !hasOrderAnchor) return
+
+        // Extract actual paid / refund amount (strictly anchored so bottom recommended items never match)
+        val mAmt = Regex("""(?:实付|实际支付|支付金额|多多支付|退款金额|已退回|返现已到账)[^0-9¥￥]{0,8}[¥￥]?\s*([0-9,]+(?:\.[0-9]{1,2})?)""").find(joined)
+        val amount = mAmt?.groupValues?.get(1)?.replace(",", "")?.toDoubleOrNull() ?: return
+        if (amount <= 0.0 || amount > 1_000_000.0) return
+
+        // Extract PDD order ID (e.g. 261209-686114741833293) & exact date from YYMMDD prefix
+        val mOrd = Regex("""(\d{6})-(\d{12,20})""").find(joined)
+        val orderToken = mOrd?.value ?: ""
+        val orderDate = if (mOrd != null) {
+            val ymd = mOrd.groupValues[1]
+            val yy = ymd.substring(0, 2).toIntOrNull()
+            val mm = ymd.substring(2, 4).toIntOrNull()
+            val dd = ymd.substring(4, 6).toIntOrNull()
+            if (yy != null && mm != null && dd != null && mm in 1..12 && dd in 1..31) {
+                "20${ymd.substring(0, 2)}-${ymd.substring(2, 4)}-${ymd.substring(4, 6)}"
+            } else null
+        } else null
+
+        // Only inspect nodes ABOVE "实付" / "订单编号" so bottom recommended products ("百事可乐" etc.) are excluded!
+        val cutoffY = nodes.firstOrNull {
+            it.text.contains("实付") || it.text.contains("订单编号")
+        }?.rect?.top ?: (screenH * 0.58f).toInt()
+
+        val upperTexts = nodes.filter { n ->
+            n.rect.top > (screenH * 0.14f) &&
+                n.rect.bottom <= (cutoffY + 30) &&
+                n.text.length in 2..48 &&
+                !Regex("""^[¥￥+-]?[0-9,]+(?:\.[0-9]{1,2})?$|^[×xX]\d+$""").matches(n.text) &&
+                !Regex("""\d{3}\*{3,4}\d{4}""").containsMatchIn(n.text) &&
+                !Regex("""^(拼团中|拼单成功|待发货|已发货|待收货|修改|展开|复制|联系商家|秒杀|百亿补贴|12\.12|7天价保|退货包运费|免运费|还差\d+人|预计支付|查看更多|商品快照|订单编号|实付)""").containsMatchIn(n.text) &&
+                !Regex("""省|市|区|县|路\d+号|街道|宿舍|学院|大学""").containsMatchIn(n.text)
+        }.map { it.text }.distinct()
+
+        val titleHint = upperTexts.take(2).joinToString(" ").take(28)
+        val txType = if (isRefund) "income" else "expense"
+        val hint = if (titleHint.isNotBlank()) {
+            if (isRefund) "拼多多退款 $titleHint" else "拼多多 $titleHint"
+        } else {
+            if (isRefund) "拼多多退款" else "拼多多购物"
+        }
+
+        val pKey = if (orderToken.isNotEmpty()) {
+            "pdd_ord|$txType|$orderToken"
+        } else null
+
+        val record = PaymentNotificationService.buildAndEnqueueRecord(
+            context = applicationContext,
+            sourceLabel = "拼多多读屏",
+            txType = txType,
+            amount = amount,
+            rawText = "$hint $titleHint",
+            counterpartyHint = hint,
+            customDateStr = orderDate,
+            persistentKey = pKey,
+            hasExactDate = orderDate != null,
+            bypassShortDedup = true,
+            isEnrichment = true
+        )
+
+        if (record != null) {
+            val signStr = if (txType == "income") "+" else "-"
+            val msg = "已自动记账/补全：$hint $signStr¥${String.format(Locale.US, "%.2f", amount)}"
+            appendDebugLog("拼多多订单: $hint $signStr$amount")
+            mainHandler.post {
+                try { Toast.makeText(applicationContext, msg, Toast.LENGTH_SHORT).show() } catch (_: Throwable) {}
+            }
+        }
+    }
+
     private fun parseDetailScreen(pkg: String, texts: List<String>) {
         val joined = texts.joinToString(" ")
         if (Regex("输入支付密码|请输入支付密码|验证指纹|面容支付|非本人转账").containsMatchIn(joined)) return
+        if (pkg == PDD_PKG && Regex("立即支付|确认支付|去支付|待付款|免密支付开通").containsMatchIn(joined)) return
 
         val isBillDetail = texts.any { it == "当前状态" || it == "账单详情" || it == "交易单号" || it == "退款详情" }
         val isRefundScreen = Regex("退款成功|已全额退款|已部分退款|已退回|已退还|对方已退还|已被退还|已原路退回|退款到账|退回零钱|退款入账|退款金额").containsMatchIn(joined)
         val isReceiveScreen = isRefundScreen || Regex("已收钱|已收款|已存入零钱|已存入你的零钱|已存入余额|收到.*转账|已领取.*红包|转账已收款").containsMatchIn(joined)
-        val isPayOrSendScreen = Regex("支付成功|付款成功|已转账|转账成功|对方已收钱|付款给").containsMatchIn(joined)
+        val isPayOrSendScreen = Regex("支付成功|付款成功|拼单成功|已转账|转账成功|对方已收钱|付款给").containsMatchIn(joined)
 
         if (!isBillDetail && !isReceiveScreen && !isPayOrSendScreen) return
 
-        val sourceLabel = if (pkg == WECHAT_PKG) "微信读屏" else "支付宝读屏"
+        val sourceLabel = when (pkg) {
+            WECHAT_PKG -> "微信读屏"
+            PDD_PKG -> "拼多多读屏"
+            else -> "支付宝读屏"
+        }
 
         var detectedType: String? = null
         var amount: Double? = null
 
-        for (t in texts) {
-            val mSigned = Regex("""^([+-])\s*[¥￥]?\s*([0-9,]+(?:\.[0-9]{1,2})?)$""").find(t)
-            if (mSigned != null) {
-                val sign = mSigned.groupValues[1]
-                val v = mSigned.groupValues[2].replace(",", "").toDoubleOrNull()
-                if (v != null && v > 0.0) {
-                    amount = v
-                    detectedType = if (sign == "+") "income" else "expense"
-                    break
+        if (pkg == PDD_PKG) {
+            val mPdd = Regex("""(?:实付|实际支付|支付金额|多多支付|退款金额|已退回|返现已到账)[^0-9¥￥]{0,6}[¥￥]?\s*([0-9,]+(?:\.[0-9]{1,2})?)""").find(joined)
+            if (mPdd != null) {
+                val v = mPdd.groupValues[1].replace(",", "").toDoubleOrNull()
+                if (v != null && v > 0.0) amount = v
+            }
+        }
+
+        if (amount == null) {
+            for (t in texts) {
+                val mSigned = Regex("""^([+-])\s*[¥￥]?\s*([0-9,]+(?:\.[0-9]{1,2})?)$""").find(t)
+                if (mSigned != null) {
+                    val sign = mSigned.groupValues[1]
+                    val v = mSigned.groupValues[2].replace(",", "").toDoubleOrNull()
+                    if (v != null && v > 0.0) {
+                        amount = v
+                        detectedType = if (sign == "+") "income" else "expense"
+                        break
+                    }
                 }
             }
         }
@@ -356,7 +629,7 @@ class WeChatAccessibilityService : AccessibilityService() {
             .filter { it.isNotBlank() }
             .distinct()
             .joinToString(" ")
-            .ifBlank { if (isRefundScreen) "微信退款" else if (txType == "income") "微信收款" else "微信转账/支付" }
+            .ifBlank { if (pkg == PDD_PKG) (if (isRefundScreen) "拼多多退款" else "拼多多购物") else if (isRefundScreen) "微信退款" else if (txType == "income") "微信收款" else "微信转账/支付" }
 
         val pKey = if (orderToken.isNotEmpty()) {
             "ord|$orderToken"
@@ -374,7 +647,8 @@ class WeChatAccessibilityService : AccessibilityService() {
             customDateStr = realDateStr,
             persistentKey = pKey,
             hasExactDate = realDateStr != null,
-            bypassShortDedup = realDateStr != null
+            bypassShortDedup = realDateStr != null,
+            isEnrichment = hint.isNotBlank() && !Regex("^(微信转账/支付|微信收款|微信退款)$").matches(hint)
         )
 
         if (record != null) {
