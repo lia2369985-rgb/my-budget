@@ -63,6 +63,19 @@ class WeChatAccessibilityService : AccessibilityService() {
         private const val WECHAT_PKG = "com.tencent.mm"
         private const val ALIPAY_PKG = "com.eg.android.AlipayGphone"
         private const val PDD_PKG = "com.xunmeng.pinduoduo"
+        private const val MEITUAN_PKG = "com.sankuai.meituan"
+        private const val TAOBAO_PKG = "com.taobao.taobao"
+        private const val DOUYIN_PKG = "com.ss.android.ugc.aweme"
+
+        fun isExtraPlatformEnabled(context: Context, key: String): Boolean {
+            return context.getSharedPreferences(PaymentNotificationService.PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean("extra_plat_$key", false)
+        }
+
+        fun setExtraPlatformEnabled(context: Context, key: String, enabled: Boolean) {
+            context.getSharedPreferences(PaymentNotificationService.PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putBoolean("extra_plat_$key", enabled).apply()
+        }
         private const val DEBOUNCE_DELAY_MS = 380L
         const val KEY_DEBUG_LOGS = "acc_debug_logs"
 
@@ -84,16 +97,33 @@ class WeChatAccessibilityService : AccessibilityService() {
         )
 
         // Lightweight native text anchors checked before full tree traversal
+        const val KEY_CHAT_BUBBLE_SCAN = "chat_bubble_scan_enabled"
+
+        fun isChatBubbleScanEnabled(context: Context): Boolean {
+            return context.getSharedPreferences(PaymentNotificationService.PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean(KEY_CHAT_BUBBLE_SCAN, false)
+        }
+
+        fun setChatBubbleScanEnabled(context: Context, enabled: Boolean) {
+            context.getSharedPreferences(PaymentNotificationService.PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putBoolean(KEY_CHAT_BUBBLE_SCAN, enabled).apply()
+        }
+
         private val FAST_ANCHORS = arrayOf(
             "¥", "￥",
-            "已收款", "已收钱", "已被接收", "已退还",
-            "支付成功", "付款成功", "账单详情", "交易单号", "退款", "已转账"
+            "已收款", "已收钱", "已存入零钱", "你已收款", "已被接收", "已退还",
+            "支付成功", "付款成功", "账单详情", "交易单号", "退款", "已转账", "红包详情"
         )
 
         // Strict payment-result / refund anchors for Pinduoduo (never trigger on product browsing pages!)
         private val PDD_FAST_ANCHORS = arrayOf(
             "拼团中", "拼单成功", "待发货", "支付成功", "付款成功", "实付：",
             "退款成功", "退款详情", "已原路退回", "退款已到账", "返现已到账"
+        )
+
+        // Strict paid / refund anchors for optional Meituan / Taobao / Douyin (0 triggers on video feeds or browsing)
+        private val EXTRA_FAST_ANCHORS = arrayOf(
+            "支付成功", "付款成功", "下单成功", "实付款", "实付", "退款成功", "退款详情", "已退款"
         )
 
         private val UI_NOISE = setOf(
@@ -155,11 +185,21 @@ class WeChatAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun isPackageAllowed(pkg: String): Boolean {
+        return when (pkg) {
+            WECHAT_PKG, ALIPAY_PKG, PDD_PKG -> true
+            MEITUAN_PKG -> isExtraPlatformEnabled(applicationContext, "meituan")
+            TAOBAO_PKG -> isExtraPlatformEnabled(applicationContext, "taobao")
+            DOUYIN_PKG -> isExtraPlatformEnabled(applicationContext, "douyin")
+            else -> false
+        }
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         try {
             if (!isScreenOn || event == null) return
             val pkg = event.packageName?.toString() ?: return
-            if (pkg != WECHAT_PKG && pkg != ALIPAY_PKG && pkg != PDD_PKG) return
+            if (!isPackageAllowed(pkg)) return
             currentPkg = pkg
             if (pkg == PDD_PKG) {
                 getSharedPreferences(PaymentNotificationService.PREFS_NAME, Context.MODE_PRIVATE)
@@ -206,7 +246,11 @@ class WeChatAccessibilityService : AccessibilityService() {
     }
 
     private fun hasPaymentAnchor(root: AccessibilityNodeInfo, pkg: String): Boolean {
-        val anchors = if (pkg == PDD_PKG) PDD_FAST_ANCHORS else FAST_ANCHORS
+        val anchors = when (pkg) {
+            PDD_PKG -> PDD_FAST_ANCHORS
+            MEITUAN_PKG, TAOBAO_PKG, DOUYIN_PKG -> EXTRA_FAST_ANCHORS
+            else -> FAST_ANCHORS
+        }
         for (anchor in anchors) {
             val found = try {
                 root.findAccessibilityNodeInfosByText(anchor)
@@ -222,12 +266,12 @@ class WeChatAccessibilityService : AccessibilityService() {
         try {
             if (!isScreenOn) return
             val pkg = currentPkg
-            if (pkg != WECHAT_PKG && pkg != ALIPAY_PKG && pkg != PDD_PKG) return
+            if (!isPackageAllowed(pkg)) return
             if (currentClassName.isNotEmpty() && isIgnoredClass(currentClassName)) return
 
             val root = try { rootInActiveWindow } catch (_: Throwable) { null } ?: return
             val rootPkg = root.packageName?.toString() ?: pkg
-            if (rootPkg != WECHAT_PKG && rootPkg != ALIPAY_PKG && rootPkg != PDD_PKG) return
+            if (!isPackageAllowed(rootPkg)) return
 
             // Fast native anchor check: exit immediately on plain chat / browsing pages without tree recursion
             if (!hasPaymentAnchor(root, rootPkg)) return
@@ -245,6 +289,8 @@ class WeChatAccessibilityService : AccessibilityService() {
                 try {
                     if (rootPkg == PDD_PKG) {
                         parsePinduoduoOrderScreen(nodes, screenH)
+                    } else if (rootPkg == MEITUAN_PKG || rootPkg == TAOBAO_PKG || rootPkg == DOUYIN_PKG) {
+                        parseExtraPlatformOrderScreen(rootPkg, nodes, screenH)
                     } else {
                         val isChatWindow = isWeChatChatScreen(rootPkg, nodes, screenH)
                         if (isChatWindow) {
@@ -300,18 +346,21 @@ class WeChatAccessibilityService : AccessibilityService() {
     }
 
     private fun parsePrivateChatTransfer(nodes: List<ScreenNode>, screenW: Int, screenH: Int) {
-        // 1. Identify top bar title; skip group chats ending with (N)
-        val topCandidates = nodes.filter {
-            it.rect.top in 1..(screenH * 0.16f).toInt() &&
-                it.text != "__EDIT__" &&
-                it.text.length in 1..28 &&
+        // If user disabled chat-window scanning (default off for zero group-chat false positives), only record on detail/wallet-receipt screens
+        if (!isChatBubbleScanEnabled(applicationContext)) return
+
+        // 1. Inspect ENTIRE top bar for ANY group chat indicator: "(16)", "（16）", "群聊", "群"
+        val topBarAll = nodes.filter { it.rect.top in 1..(screenH * 0.16f).toInt() && it.text != "__EDIT__" }
+        if (topBarAll.any { Regex("""[（(]\d+[）)]|群聊|讨论组""").containsMatchIn(it.text) }) return
+
+        val topCandidates = topBarAll.filter {
+            it.text.length in 1..28 &&
                 !Regex("""^\d+$""").matches(it.text) &&
                 !Regex("返回|更多|聊天信息|微信").matches(it.text)
         }.sortedBy { it.rect.left }
 
         val chatTitle = topCandidates.firstOrNull()?.text ?: return
-        // Group chat usually has "(16)" or "（16）" -> skip chat-window auto-capture to avoid false positives
-        if (Regex("""[（(]\d+[）)]$""").containsMatchIn(chatTitle)) return
+        if (Regex("""[（(]\d+[）)]|群$""").containsMatchIn(chatTitle)) return
 
         // 2. Find visible transfer bubbles inside message area (15%..84% screen height)
         val msgNodes = nodes.filter {
@@ -433,6 +482,49 @@ class WeChatAccessibilityService : AccessibilityService() {
     }
 
 
+    private fun parseExtraPlatformOrderScreen(pkg: String, nodes: List<ScreenNode>, screenH: Int) {
+        val texts = nodes.map { it.text }
+        val joined = texts.joinToString(" ")
+        if (Regex("输入支付密码|验证指纹|面容支付|立即支付|确认支付|去支付|提交订单|确认付款|待付款|开通免密").containsMatchIn(joined)) return
+
+        val isRefund = Regex("退款成功|退款详情|已全额退款|已退款|已原路退回|退款已到账").containsMatchIn(joined)
+        val isPaid = Regex("支付成功|付款成功|下单成功|商家已接单|等待商家接单|买家已付款").containsMatchIn(joined)
+        if (!isRefund && !isPaid) return
+
+        val mAmt = Regex("""(?:实付款|实际支付|实付|支付金额|退款金额|已退回)[^0-9¥￥]{0,8}[¥￥]?\s*([0-9,]+(?:\.[0-9]{1,2})?)""").find(joined)
+            ?: Regex("""[¥￥]\s*([0-9,]+(?:\.[0-9]{1,2})?)""").find(joined)
+        val amount = mAmt?.groupValues?.get(1)?.replace(",", "")?.toDoubleOrNull() ?: return
+        if (amount <= 0.0 || amount > 1_000_000.0) return
+
+        val platName = when (pkg) {
+            MEITUAN_PKG -> "美团"
+            TAOBAO_PKG -> "淘宝"
+            else -> "抖音"
+        }
+        val txType = if (isRefund) "income" else "expense"
+        val hint = if (isRefund) "${platName}退款" else if (pkg == MEITUAN_PKG) "美团外卖/消费" else "${platName}购物"
+
+        val record = PaymentNotificationService.buildAndEnqueueRecord(
+            context = applicationContext,
+            sourceLabel = "${platName}读屏",
+            txType = txType,
+            amount = amount,
+            rawText = "$hint $joined".take(120),
+            counterpartyHint = hint,
+            hasExactDate = false,
+            bypassShortDedup = true,
+            isEnrichment = true
+        )
+        if (record != null) {
+            val signStr = if (txType == "income") "+" else "-"
+            val msg = "已自动记账：$hint $signStr¥${String.format(Locale.US, "%.2f", amount)}"
+            appendDebugLog("${platName}入账: $hint $signStr$amount")
+            mainHandler.post {
+                try { Toast.makeText(applicationContext, msg, Toast.LENGTH_SHORT).show() } catch (_: Throwable) {}
+            }
+        }
+    }
+
     private fun parsePinduoduoOrderScreen(nodes: List<ScreenNode>, screenH: Int) {
         val texts = nodes.map { it.text }
         val joined = texts.joinToString(" ")
@@ -519,7 +611,9 @@ class WeChatAccessibilityService : AccessibilityService() {
 
         val isBillDetail = texts.any { it == "当前状态" || it == "账单详情" || it == "交易单号" || it == "退款详情" }
         val isRefundScreen = Regex("退款成功|已全额退款|已部分退款|已退回|已退还|对方已退还|已被退还|已原路退回|退款到账|退回零钱|退款入账|退款金额").containsMatchIn(joined)
-        val isReceiveScreen = isRefundScreen || Regex("已收钱|已收款|已存入零钱|已存入你的零钱|已存入余额|收到.*转账|已领取.*红包|转账已收款").containsMatchIn(joined)
+        val isOtherReceived = Regex("对方已收钱|对方已收款|待对方收款|待确认收款|手慢了|已领完").containsMatchIn(joined) &&
+            !Regex("已存入零钱|已存入你的零钱|你已收款|已存入余额").containsMatchIn(joined)
+        val isReceiveScreen = isRefundScreen || (!isOtherReceived && Regex("已存入零钱|已存入你的零钱|已存入余额|你已收款|已收钱|已收款|收到.*转账|已领取.*红包|转账已收款").containsMatchIn(joined))
         val isPayOrSendScreen = Regex("支付成功|付款成功|拼单成功|已转账|转账成功|对方已收钱|付款给").containsMatchIn(joined)
 
         if (!isBillDetail && !isReceiveScreen && !isPayOrSendScreen) return
@@ -652,6 +746,10 @@ class WeChatAccessibilityService : AccessibilityService() {
         )
 
         if (record != null) {
+            if (txType == "income") {
+                // Wallet receipt captured automatically -> clear any pending manual quick-entry draft!
+                PaymentNotificationService.clearPendingQuickDraft(applicationContext)
+            }
             val signStr = if (txType == "income") "+" else "-"
             val msg = "已自动记账：$hint $signStr¥${String.format(Locale.US, "%.2f", finalAmount)}"
             appendDebugLog("详情入账: $hint $signStr$finalAmount")

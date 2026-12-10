@@ -2,4 +2,6 @@
 <resources>
     <string name="app_name">月度记账本</string>
     <string name="accessibility_service_description">仅在打开微信或支付宝的付款成功、转账收款、账单详情页面时于本地识别金额与商户，不读取密码、不上传任何隐私。</string>
+    <string name="shortcut_add_expense">记一笔支出</string>
+    <string name="shortcut_add_income">记一笔收入</string>
 </resources>

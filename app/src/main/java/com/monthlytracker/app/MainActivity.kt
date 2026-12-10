@@ -61,8 +61,12 @@ class MainActivity : AppCompatActivity() {
     private fun captureLaunchIntent(intent: Intent?) {
         val act = intent?.action ?: return
         when (act) {
-            BudgetWidgetProvider.ACTION_OPEN_ADD_MODAL -> {
-                pendingNativeActionJson = JSONObject().put("action", "open_add").toString()
+            BudgetWidgetProvider.ACTION_OPEN_ADD_MODAL,
+            "com.monthlytracker.app.OPEN_ADD_EXPENSE" -> {
+                pendingNativeActionJson = JSONObject().put("action", "open_add").put("type", "expense").toString()
+            }
+            "com.monthlytracker.app.OPEN_ADD_INCOME" -> {
+                pendingNativeActionJson = JSONObject().put("action", "open_add").put("type", "income").toString()
             }
             PaymentNotificationService.ACTION_EDIT_AUTO_TX -> {
                 val txId = intent.getStringExtra(PaymentNotificationService.EXTRA_EDIT_TX_ID).orEmpty()
@@ -522,6 +526,11 @@ class MainActivity : AppCompatActivity() {
         fun setDarkMode(isDark: Boolean) {
             runOnUiThread {
                 val bg = Color.parseColor(if (isDark) "#060913" else "#F3F2ED")
+                @Suppress("DEPRECATION")
+                window.statusBarColor = bg
+                @Suppress("DEPRECATION")
+                window.navigationBarColor = bg
+                window.decorView.setBackgroundColor(bg)
                 rootLayout.setBackgroundColor(bg)
                 WindowCompat.getInsetsController(window, window.decorView).apply {
                     isAppearanceLightStatusBars = !isDark
@@ -851,6 +860,49 @@ class MainActivity : AppCompatActivity() {
                     this@MainActivity,
                     if (enable) "已开启每晚 21:30 记账轻提醒" else "已关闭每日记账提醒",
                     Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+
+
+
+        @JavascriptInterface
+        fun getExtraPlatformsJson(): String {
+            return JSONObject().apply {
+                put("meituan", WeChatAccessibilityService.isExtraPlatformEnabled(this@MainActivity, "meituan"))
+                put("taobao", WeChatAccessibilityService.isExtraPlatformEnabled(this@MainActivity, "taobao"))
+                put("douyin", WeChatAccessibilityService.isExtraPlatformEnabled(this@MainActivity, "douyin"))
+            }.toString()
+        }
+
+        @JavascriptInterface
+        fun toggleExtraPlatform(key: String, enable: Boolean) {
+            WeChatAccessibilityService.setExtraPlatformEnabled(this@MainActivity, key, enable)
+            val label = when (key) {
+                "meituan" -> "美团"
+                "taobao" -> "淘宝"
+                else -> "抖音"
+            }
+            runOnUiThread {
+                Toast.makeText(
+                    this@MainActivity,
+                    if (enable) "已开启${label}支付/退款自动识别" else "已关闭${label}识别（零耗电）",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+
+        @JavascriptInterface
+        fun isChatBubbleScanEnabled(): Boolean = WeChatAccessibilityService.isChatBubbleScanEnabled(this@MainActivity)
+
+        @JavascriptInterface
+        fun toggleChatBubbleScan(enable: Boolean) {
+            WeChatAccessibilityService.setChatBubbleScanEnabled(this@MainActivity, enable)
+            runOnUiThread {
+                Toast.makeText(
+                    this@MainActivity,
+                    if (enable) "已开启 1 对 1 私聊转账气泡扫描（已屏蔽群聊）" else "已关闭聊天窗口扫描：仅在点进收款/存入零钱/账单页时自动记账",
+                    Toast.LENGTH_LONG
                 ).show()
             }
         }

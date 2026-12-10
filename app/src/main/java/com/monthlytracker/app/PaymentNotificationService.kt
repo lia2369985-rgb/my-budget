@@ -36,15 +36,25 @@ class PaymentNotificationService : NotificationListenerService() {
         private const val PDD_PKG = "com.xunmeng.pinduoduo"
         private val SMS_PKG_HINTS = listOf("mms", "messaging", "sms", "telephony", "contacts")
 
-        private val IGNORE_KEYWORDS = listOf("验证码", "动态码", "校验码", "还款提醒", "账单已出", "转账过期未收")
+        private val IGNORE_KEYWORDS = listOf(
+            "验证码", "动态码", "校验码", "还款提醒", "账单已出", "转账过期未收",
+            // Anti-ad & marketing promo blacklist
+            "领至高", "最高领", "至高", "先到先得", "立即领取", "点击领取", "即将到期", "点击查看",
+            "看车", "购车权益", "打车券", "优惠券", "代金券", "满减券", "立减金", "红包雨",
+            "额度实时更新", "花呗额度", "借呗额度", "可借额度", "额度详情", "瓜分", "抽奖",
+            "免费领", "限时特惠", "直播间", "抢购", "有哪些", "支付宝卡包", "卡包", "购车",
+            "专属权益", "会员权益", "邀请好友", "助力", "砍一刀", "特价", "秒杀", "大促", "推荐"
+        )
         private val INCOME_KEYWORDS = listOf(
-            "收款", "收到", "到账", "转入", "入账", "代发工资", "发薪", "奖学金", "助学金",
-            "退税", "报销", "返现", "收益", "向你转账", "收入", "提现成功", "红包已存入",
-            "被试费", "尾款", "退款", "退货", "运费险", "公积金提取", "理赔", "分成", "对方已退还"
+            "收款成功", "已收款", "已收钱", "向你付款", "收到转账", "到账", "转入", "入账",
+            "代发工资", "发薪", "奖学金", "助学金", "退税", "报销", "返现", "收益",
+            "向你转账", "提现成功", "红包已存入", "已存入零钱", "被试费", "退款成功",
+            "已退款", "退款到账", "退回至您", "运费险", "公积金提取", "理赔", "分成", "对方已退还"
         )
         private val EXPENSE_KEYWORDS = listOf(
-            "支付", "付款", "支出", "消费", "扣款", "转出", "刷卡", "花呗", "快捷支付", "网上支付",
-            "转账", "零钱转账", "微信转账", "发出红包", "亲属卡"
+            "已支付", "支付成功", "付款成功", "向.*付款", "支出", "消费", "扣款", "转出",
+            "刷卡", "花呗扣款", "花呗支付", "快捷支付", "网上支付", "零钱转账", "微信转账",
+            "转账给", "发出红包", "亲属卡扣款", "成功支付", "成功付款"
         )
         private val BANK_KEYWORDS = listOf(
             "银行", "信用卡", "借记卡", "储蓄卡", "尾号", "银联", "云闪付", "工行", "建行",
@@ -54,10 +64,24 @@ class PaymentNotificationService : NotificationListenerService() {
         fun parseNotification(context: Context, pkg: String, title: String, content: String): JSONObject? {
             val fullText = "$title $content".replace(Regex("""\s+"""), " ").trim()
             if (fullText.isEmpty() || IGNORE_KEYWORDS.any { fullText.contains(it) }) return null
+            // Reject marketing sentences mentioning 万元 / 权益 / 券 without an explicit completed transaction verb
+            if (Regex("万元|权益|优惠|折扣|领券|打车券|红包待领").containsMatchIn(fullText) &&
+                !Regex("已支付|支付成功|付款成功|扣款|退款成功|到账|已收款").containsMatchIn(fullText)
+            ) return null
 
-            val isExplicitExpense = Regex("已支付|付款成功|向.*付款|向.*转账|转账给|快捷支付支出|消费人民币|扣款|发出红包").containsMatchIn(fullText)
-            val isIncome = INCOME_KEYWORDS.any { fullText.contains(it) } && !isExplicitExpense
-            val isExpense = EXPENSE_KEYWORDS.any { fullText.contains(it) }
+            // Strip app brand names BEFORE checking transaction verbs so "上支付宝看车" never matches "支付"!
+            val verbText = fullText
+                .replace("支付宝", "")
+                .replace("微信支付", "")
+                .replace("多多支付", "")
+                .replace("云闪付", "")
+                .trim()
+
+            val isExplicitExpense = Regex("已支付|支付成功|付款成功|向.*付款|向.*转账|转账给|快捷支付支出|消费人民币|扣款|发出红包").containsMatchIn(verbText)
+            val isIncome = INCOME_KEYWORDS.any { verbText.contains(it) } && !isExplicitExpense
+            val isExpense = EXPENSE_KEYWORDS.any { kw ->
+                if (kw.contains(".*")) Regex(kw).containsMatchIn(verbText) else verbText.contains(kw)
+            }
             if (!isIncome && !isExpense) return null
 
             val sourceLabel = when {
@@ -366,6 +390,14 @@ class PaymentNotificationService : NotificationListenerService() {
         const val ACTION_QUICK_ENTRY = "com.monthlytracker.app.QUICK_ENTRY"
         const val KEY_LAST_PROMPT = "last_prompt_key"
         const val KEY_LAST_PROMPT_TIME = "last_prompt_time"
+
+        fun clearPendingQuickDraft(context: Context) {
+            try {
+                context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit().remove(KEY_QUICK_DRAFT).apply()
+            } catch (_: Throwable) {
+            }
+        }
         const val AUTO_BOOKED_CHANNEL = "auto_booked_channel"
         const val KEY_AUTO_BOOKED_NOTIF = "auto_booked_notif_enabled"
         const val ACTION_EDIT_AUTO_TX = "com.monthlytracker.app.EDIT_AUTO_TX"

@@ -496,17 +496,28 @@
       <button type="button" class="mini-primary-btn" id="postRecurringNowBtn">一键记入</button>
     </div>
 
-    <div id="backupReminderBar" class="recurring-alert" style="display:none;background:linear-gradient(135deg,rgba(245,158,11,0.12),rgba(15,118,110,0.08));border-color:rgba(245,158,11,0.35);">
-      <div class="recurring-alert-left">
+    <div class="card" id="accountsOverviewCard" style="display:none;">
+      <div class="card-header">
+        <div>
+          <div class="card-title">我的资产账户</div>
+          <div class="card-sub" id="accountsTotalSub">点击任意账户可校准当前余额</div>
+        </div>
+        <span class="smart-badge on" id="accountsTotalBadge">总资产 ¥0</span>
+      </div>
+      <div id="accountsGrid" style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;"></div>
+    </div>
+
+    <div id="backupReminderBar" class="recurring-alert" style="display:none;flex-direction:column;align-items:stretch;gap:10px;background:linear-gradient(135deg,rgba(245,158,11,0.12),rgba(15,118,110,0.08));border-color:rgba(245,158,11,0.35);">
+      <div class="recurring-alert-left" style="width:100%;">
         <span class="ico" data-svg="backup"></span>
-        <div style="min-width:0;">
+        <div style="min-width:0;flex:1;">
           <div class="recurring-alert-text" id="backupReminderTitle">超过 30 天未备份数据</div>
           <div class="recurring-alert-sub">一键发到微信文件传输助手保存，换机防丢账</div>
         </div>
       </div>
-      <div style="display:flex;gap:6px;flex-shrink:0;">
+      <div style="display:flex;justify-content:flex-end;gap:8px;width:100%;">
         <button type="button" class="mini-primary-btn" id="quickShareBackupBannerBtn">发到微信</button>
-        <button type="button" class="mini-del-btn" id="dismissBackupBannerBtn">稍后</button>
+        <button type="button" class="mini-primary-btn" id="dismissBackupBannerBtn" style="background:var(--card-soft);color:var(--muted);">稍后提醒</button>
       </div>
     </div>
 
@@ -520,6 +531,21 @@
       </div>
       <input type="text" class="search-input" id="searchInput" placeholder="搜索备注或分类，例如：食堂、ChatGPT、奖学金、退款、公积金..." />
       <div class="filter-bar" id="filterBar"></div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin:6px 0 8px;flex-wrap:wrap;">
+        <div style="display:flex;gap:6px;">
+          <button type="button" class="mini-primary-btn" id="filterAutoOnlyBtn" style="background:var(--card-soft);color:var(--text);font-size:11px;padding:5px 10px;">仅看自动入账</button>
+          <button type="button" class="mini-primary-btn" id="toggleBatchModeBtn" style="background:var(--card-soft);color:var(--text);font-size:11px;padding:5px 10px;">批量整理</button>
+        </div>
+        <span style="font-size:11px;color:var(--muted);">左滑账单可快速复制/删除</span>
+      </div>
+      <div id="batchActionBar" style="display:none;background:var(--card-soft);padding:8px 10px;border-radius:12px;margin-bottom:8px;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
+        <span id="batchSelectedInfo" style="font-size:12px;font-weight:700;">已选 0 笔</span>
+        <div style="display:flex;gap:6px;">
+          <button type="button" class="mini-primary-btn" id="batchSelectAllBtn" style="background:var(--card);color:var(--text);font-size:11px;padding:5px 9px;">全选</button>
+          <button type="button" class="mini-primary-btn" id="batchRecatBtn" style="font-size:11px;padding:5px 9px;">改分类</button>
+          <button type="button" class="mini-del-btn" id="batchDeleteBtn" style="font-size:11px;padding:5px 9px;">删除</button>
+        </div>
+      </div>
       <div id="txList"></div>
     </div>
   </div>
@@ -549,6 +575,17 @@
         <div class="seg-control" id="periodSegBar"></div>
       </div>
       <div id="periodOverviewBody"></div>
+    </div>
+
+    <div class="card" id="savingsGoalsCard">
+      <div class="card-header">
+        <div>
+          <div class="card-title">攒钱小目标 · 存钱罐</div>
+          <div class="card-sub">设定心愿目标，点「+ 存一笔」看着进度条涨满</div>
+        </div>
+        <button type="button" class="mini-primary-btn" id="addSavingsGoalBtn">+ 新目标</button>
+      </div>
+      <div id="savingsGoalsList"></div>
     </div>
 
     <div class="card">
@@ -649,6 +686,14 @@
             <button type="button" class="tool-btn" id="toggleDailyRemindBtn">每晚 21:30 提醒：关</button>
           </div>
           <button type="button" class="tool-btn" id="toggleAutoNotifBtn" style="width:100%;">自动入账 1 秒纠偏轻提示：开</button>
+          <button type="button" class="tool-btn" id="toggleChatBubbleBtn" style="width:100%;">聊天窗口自动扫气泡：关（点进收款/存入零钱页才记）</button>
+          <button type="button" class="tool-btn" id="toggleAccountsCardBtn" style="width:100%;">首页资产账户总览（微信/支付宝/银行卡/校园卡）：关</button>
+          <div class="manage-sub" style="margin-top:4px;font-weight:700;">按需开启更多消费平台识别（未开启零耗电）：</div>
+          <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;">
+            <button type="button" class="tool-btn" id="togglePlatMeituanBtn" style="font-size:12px;padding:8px 4px;">美团：关</button>
+            <button type="button" class="tool-btn" id="togglePlatTaobaoBtn" style="font-size:12px;padding:8px 4px;">淘宝：关</button>
+            <button type="button" class="tool-btn" id="togglePlatDouyinBtn" style="font-size:12px;padding:8px 4px;">抖音：关</button>
+          </div>
           <div class="manage-sub" style="line-height:1.5;">• 桌面小组件开启后实时同步本月已花/剩余预算，关闭则停止刷新。<br>• 自动入账轻提示静音显示在通知栏，点一下直接打开该笔账单改分类。</div>
         </div>
       </details>
@@ -1228,7 +1273,15 @@
           selfAliases: Array.isArray(parsed.selfAliases) ? parsed.selfAliases : [],
           lastBackupAt: Number(parsed.lastBackupAt || 0),
           budgetAlertEnabled: parsed.budgetAlertEnabled !== false,
-          budgetAlertSent: parsed.budgetAlertSent && typeof parsed.budgetAlertSent === "object" ? parsed.budgetAlertSent : {}
+          budgetAlertSent: parsed.budgetAlertSent && typeof parsed.budgetAlertSent === "object" ? parsed.budgetAlertSent : {},
+          savingsGoals: Array.isArray(parsed.savingsGoals) ? parsed.savingsGoals : [],
+          showAccounts: Boolean(parsed.showAccounts),
+          accounts: Array.isArray(parsed.accounts) && parsed.accounts.length > 0 ? parsed.accounts : [
+            { id: "wechat", name: "微信零钱", balance: 0 },
+            { id: "alipay", name: "支付宝", balance: 0 },
+            { id: "bank", name: "银行卡", balance: 0 },
+            { id: "campus", name: "校园卡", balance: 0 }
+          ]
         };
       }
     } catch (e) {}
@@ -1782,6 +1835,8 @@
     try { if (typeof renderPeriodOverview === "function") renderPeriodOverview(); } catch (e) {}
     try { if (typeof syncWidgetAndBudgetAlerts === "function") syncWidgetAndBudgetAlerts(); } catch (e) {}
     try { if (typeof updateBackupReminderBanner === "function") updateBackupReminderBanner(); } catch (e) {}
+    try { if (typeof renderAccountsOverview === "function") renderAccountsOverview(); } catch (e) {}
+    try { if (typeof renderSavingsGoals === "function") renderSavingsGoals(); } catch (e) {}
     renderCategories(statsType === "expense" ? expTxs : realIncTxs, statsType === "expense" ? totalExp : totalRealInc);
     renderDailyChart(expTxs, daysInMonth);
     renderSettingsLists();
@@ -1894,14 +1949,20 @@
     const q = searchQuery.trim().toLowerCase();
     const filtered = monthTxs.filter(t => {
       const isInc = t.type === "income";
+      if (filterAutoOnly && !String(t.id || "").startsWith("auto_")) return false;
       if (activeCategoryFilter === "_income") { if (!isInc) return false; }
       else if (activeCategoryFilter !== "all") { if (t.category !== activeCategoryFilter) return false; }
       if (q) { const cat = getCat(t.category); if (!`${cat.name} ${t.note || ""}`.toLowerCase().includes(q)) return false; }
       return true;
     });
+    lastFilteredTxIds = filtered.map(t => t.id);
     document.getElementById("filteredCount").textContent = `${filtered.length} 笔`;
     const listEl = document.getElementById("txList");
-    if (!filtered.length) { listEl.innerHTML = `<div class="empty-state">暂无匹配的账单记录，点底部「＋ 记一笔」开始记账</div>`; return; }
+    if (!filtered.length) {
+      listEl.innerHTML = `<div class="empty-state">${filterAutoOnly ? "本月暂无自动入账记录" : "暂无匹配的账单记录，点底部「＋ 记一笔」开始记账"}</div>`;
+      if (typeof updateBatchBarUI === "function") updateBatchBarUI();
+      return;
+    }
 
     const groups = {};
     filtered.forEach(t => { if (!groups[t.date]) groups[t.date] = []; groups[t.date].push(t); });
@@ -1918,11 +1979,18 @@
         const isInc = t.type === "income";
         const nonInc = isNonIncomeTx(t);
         const isSelf = Boolean(t.isInternalTransfer);
-        const tag = isSelf ? `<span class="noninc-pill">本人互转</span>` : (nonInc ? `<span class="noninc-pill">非收入</span>` : (isInc ? `<span class="inc-pill">收入</span>` : ""));
+        const isAuto = String(t.id || "").startsWith("auto_");
+        const autoPill = isAuto ? `<span class="noninc-pill" style="background:rgba(15,118,110,0.14);color:#0F766E;">自动</span>` : "";
+        const tag = (isSelf ? `<span class="noninc-pill">本人互转</span>` : (nonInc ? `<span class="noninc-pill">非收入</span>` : (isInc ? `<span class="inc-pill">收入</span>` : ""))) + autoPill;
         const amtCls = (nonInc || isSelf) ? "noninc" : (isInc ? "income" : "");
+        const checked = batchSelectedIds.has(t.id);
+        const chkHtml = batchSelectMode
+          ? `<span style="width:20px;height:20px;border-radius:6px;border:2px solid ${checked ? '#0F766E' : 'var(--muted)'};background:${checked ? '#0F766E' : 'transparent'};color:#fff;display:inline-flex;align-items:center;justify-content:center;font-size:12px;margin-right:8px;flex-shrink:0;">${checked ? '✓' : ''}</span>`
+          : "";
         return `
-          <div class="tx-item" data-id="${t.id}">
-            <div class="tx-left">
+          <div class="tx-item" data-id="${t.id}" style="position:relative;overflow:hidden;">
+            <div class="tx-left" style="flex:1;min-width:0;">
+              ${chkHtml}
               <div class="tx-icon" style="background:${cat.bg};color:${cat.color}">${svgIcon(cat.iconKey, 21)}</div>
               <div class="tx-meta">
                 <div class="tx-cat-row"><span class="tx-cat">${cat.name}</span>${tag}</div>
@@ -1930,13 +1998,76 @@
               </div>
             </div>
             <div class="tx-amount ${amtCls}">${isInc ? "+" : "-"}` + `${fmt(t.amount)}</div>
+            <div class="tx-swipe-acts" data-swipe-id="${t.id}" style="display:none;position:absolute;right:8px;top:50%;transform:translateY(-50%);gap:6px;background:var(--card);padding:4px 6px;border-radius:10px;box-shadow:0 4px 12px rgba(0,0,0,0.18);z-index:3;">
+              <button type="button" class="mini-primary-btn" data-copy-tx="${t.id}" style="font-size:11px;padding:5px 8px;">再记一笔</button>
+              <button type="button" class="mini-del-btn" data-del-tx="${t.id}" style="font-size:11px;padding:5px 8px;">删除</button>
+            </div>
           </div>
         `;
       }).join("");
       return `<div class="day-group"><div class="day-header"><span>${date}</span><span>${summaryParts.join(" · ")}</span></div>${rows}</div>`;
     }).join("");
 
-    listEl.querySelectorAll(".tx-item").forEach(el => el.addEventListener("click", () => { const tx = state.transactions.find(t => t.id === el.getAttribute("data-id")); if (tx) openTxModal(tx); }));
+    listEl.querySelectorAll(".tx-item").forEach(el => {
+      const id = el.getAttribute("data-id");
+      let startX = 0, startY = 0;
+      el.addEventListener("touchstart", e => {
+        if (!e.touches || !e.touches[0]) return;
+        startX = e.touches[0].clientX;
+        startY = e.touches[0].clientY;
+      }, { passive: true });
+      el.addEventListener("touchend", e => {
+        if (batchSelectMode || !e.changedTouches || !e.changedTouches[0]) return;
+        const dx = e.changedTouches[0].clientX - startX;
+        const dy = Math.abs(e.changedTouches[0].clientY - startY);
+        if (dy > 35) return;
+        const actBox = el.querySelector(".tx-swipe-acts");
+        if (!actBox) return;
+        if (dx < -45) {
+          listEl.querySelectorAll(".tx-swipe-acts").forEach(b => b.style.display = "none");
+          actBox.style.display = "flex";
+        } else if (dx > 35) {
+          actBox.style.display = "none";
+        }
+      }, { passive: true });
+
+      el.addEventListener("click", e => {
+        if (e.target && e.target.closest && e.target.closest(".tx-swipe-acts")) return;
+        const actBox = el.querySelector(".tx-swipe-acts");
+        if (actBox && actBox.style.display === "flex") { actBox.style.display = "none"; return; }
+        if (batchSelectMode) {
+          if (batchSelectedIds.has(id)) batchSelectedIds.delete(id); else batchSelectedIds.add(id);
+          render();
+          return;
+        }
+        const tx = state.transactions.find(t => t.id === id);
+        if (tx) openTxModal(tx);
+      });
+    });
+
+    listEl.querySelectorAll("[data-copy-tx]").forEach(btn => btn.addEventListener("click", e => {
+      e.stopPropagation();
+      const orig = state.transactions.find(t => t.id === btn.getAttribute("data-copy-tx"));
+      if (!orig) return;
+      state.transactions.push({
+        ...orig,
+        id: `tx_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        date: todayStr(),
+        createdAt: Date.now()
+      });
+      saveState(); render();
+      showToast(`已复制再记一笔：${fmt(orig.amount)}`);
+    }));
+
+    listEl.querySelectorAll("[data-del-tx]").forEach(btn => btn.addEventListener("click", e => {
+      e.stopPropagation();
+      const tid = btn.getAttribute("data-del-tx");
+      state.transactions = state.transactions.filter(t => t.id !== tid);
+      saveState(); render();
+      showToast("已删除该笔账单");
+    }));
+
+    if (typeof updateBatchBarUI === "function") updateBatchBarUI();
   }
 
   function renderSettingsLists() {
@@ -2785,6 +2916,10 @@
     const aOn = (window.AndroidBridge && window.AndroidBridge.isAutoBookedNotifEnabled) ? window.AndroidBridge.isAutoBookedNotifEnabled() : true;
     const aBtn = document.getElementById("toggleAutoNotifBtn");
     if (aBtn) aBtn.textContent = `自动入账 1 秒纠偏轻提示：${aOn ? "开" : "关"}`;
+
+    const cbOn = (window.AndroidBridge && window.AndroidBridge.isChatBubbleScanEnabled) ? window.AndroidBridge.isChatBubbleScanEnabled() : false;
+    const cbBtn = document.getElementById("toggleChatBubbleBtn");
+    if (cbBtn) cbBtn.textContent = cbOn ? "聊天窗口扫气泡：开（仅私聊，已屏蔽群聊）" : "聊天窗口扫气泡：关（仅点进收款/存入零钱页自动记）";
   }
 
   const toggleWidgetBtn = document.getElementById("toggleWidgetBtn");
@@ -2794,6 +2929,7 @@
       window.AndroidBridge.toggleWidget(!cur);
       if (!cur) syncWidgetAndBudgetAlerts();
       refreshWidgetAndReminderUI();
+  refreshV270SettingsUI();
     } else {
       showToast("请在安卓 App 内开启桌面小组件");
     }
@@ -2840,6 +2976,17 @@
     }
   });
 
+  const toggleChatBubbleBtn = document.getElementById("toggleChatBubbleBtn");
+  if (toggleChatBubbleBtn) toggleChatBubbleBtn.addEventListener("click", () => {
+    if (window.AndroidBridge && window.AndroidBridge.toggleChatBubbleScan) {
+      const cur = window.AndroidBridge.isChatBubbleScanEnabled();
+      window.AndroidBridge.toggleChatBubbleScan(!cur);
+      refreshWidgetAndReminderUI();
+    } else {
+      showToast("请在安卓 App 内设置聊天窗口扫描");
+    }
+  });
+
   window.checkPendingNativeAction = function () {
     if (!window.AndroidBridge || !window.AndroidBridge.consumePendingNativeAction) return;
     try {
@@ -2848,6 +2995,10 @@
       const act = JSON.parse(raw);
       if (act.action === "open_add") {
         openTxModal(null);
+        if (act.type === "income") {
+          const incBtn = document.getElementById("txTypeIncBtn");
+          if (incBtn) incBtn.click();
+        }
       } else if (act.action === "edit_tx" && act.txId) {
         if (window.syncAutoExpenses) window.syncAutoExpenses();
         const found = state.transactions.find(t => t && t.id === act.txId);
@@ -2858,6 +3009,233 @@
       }
     } catch (e) {}
   };
+
+
+  /* ===== v2.7.0: 批量整理 + 攒钱罐 + 可选资产账户 + 按需多平台开关 ===== */
+  var filterAutoOnly = false;
+  var batchSelectMode = false;
+  var batchSelectedIds = new Set();
+  var lastFilteredTxIds = [];
+
+  function updateBatchBarUI() {
+    const fBtn = document.getElementById("filterAutoOnlyBtn");
+    if (fBtn) {
+      fBtn.style.background = filterAutoOnly ? "var(--primary)" : "var(--card-soft)";
+      fBtn.style.color = filterAutoOnly ? "#fff" : "var(--text)";
+    }
+    const bBtn = document.getElementById("toggleBatchModeBtn");
+    if (bBtn) {
+      bBtn.textContent = batchSelectMode ? "完成整理" : "批量整理";
+      bBtn.style.background = batchSelectMode ? "var(--primary)" : "var(--card-soft)";
+      bBtn.style.color = batchSelectMode ? "#fff" : "var(--text)";
+    }
+    const bar = document.getElementById("batchActionBar");
+    if (bar) bar.style.display = batchSelectMode ? "flex" : "none";
+    const info = document.getElementById("batchSelectedInfo");
+    if (info) info.textContent = `已选 ${batchSelectedIds.size} 笔`;
+  }
+
+  const filterAutoOnlyBtn = document.getElementById("filterAutoOnlyBtn");
+  if (filterAutoOnlyBtn) filterAutoOnlyBtn.addEventListener("click", () => {
+    filterAutoOnly = !filterAutoOnly;
+    render();
+  });
+
+  const toggleBatchModeBtn = document.getElementById("toggleBatchModeBtn");
+  if (toggleBatchModeBtn) toggleBatchModeBtn.addEventListener("click", () => {
+    batchSelectMode = !batchSelectMode;
+    if (!batchSelectMode) batchSelectedIds.clear();
+    render();
+  });
+
+  const batchSelectAllBtn = document.getElementById("batchSelectAllBtn");
+  if (batchSelectAllBtn) batchSelectAllBtn.addEventListener("click", () => {
+    if (batchSelectedIds.size >= lastFilteredTxIds.length) {
+      batchSelectedIds.clear();
+    } else {
+      lastFilteredTxIds.forEach(id => batchSelectedIds.add(id));
+    }
+    render();
+  });
+
+  const batchRecatBtn = document.getElementById("batchRecatBtn");
+  if (batchRecatBtn) batchRecatBtn.addEventListener("click", () => {
+    if (batchSelectedIds.size === 0) { showToast("请先勾选要改分类的账单"); return; }
+    const cats = getExpenseCats();
+    const listStr = cats.map((c, i) => `${i + 1}.${c.name}`).join("  ");
+    const ans = window.prompt(`输入分类编号（将已选 ${batchSelectedIds.size} 笔统一改为）：\n${listStr}`, "1");
+    if (!ans) return;
+    const idx = Number(ans.trim()) - 1;
+    if (isNaN(idx) || idx < 0 || idx >= cats.length) { showToast("编号无效"); return; }
+    const targetCat = cats[idx];
+    let n = 0;
+    state.transactions.forEach(t => {
+      if (batchSelectedIds.has(t.id)) { t.category = targetCat.id; n++; }
+    });
+    batchSelectedIds.clear();
+    batchSelectMode = false;
+    saveState(); render();
+    showToast(`已将 ${n} 笔账单改为「${targetCat.name}」`);
+  });
+
+  const batchDeleteBtn = document.getElementById("batchDeleteBtn");
+  if (batchDeleteBtn) batchDeleteBtn.addEventListener("click", () => {
+    if (batchSelectedIds.size === 0) { showToast("请先勾选要删除的账单"); return; }
+    if (!window.confirm(`确定删除选中的 ${batchSelectedIds.size} 笔账单吗？`)) return;
+    const n = batchSelectedIds.size;
+    state.transactions = state.transactions.filter(t => !batchSelectedIds.has(t.id));
+    batchSelectedIds.clear();
+    batchSelectMode = false;
+    saveState(); render();
+    showToast(`已批量删除 ${n} 笔账单`);
+  });
+
+  function renderAccountsOverview() {
+    const card = document.getElementById("accountsOverviewCard");
+    if (!card) return;
+    if (!state.showAccounts) { card.style.display = "none"; return; }
+    card.style.display = "block";
+    if (!Array.isArray(state.accounts) || !state.accounts.length) {
+      state.accounts = [
+        { id: "wechat", name: "微信零钱", balance: 0 },
+        { id: "alipay", name: "支付宝", balance: 0 },
+        { id: "bank", name: "银行卡", balance: 0 },
+        { id: "campus", name: "校园卡", balance: 0 }
+      ];
+    }
+    const curSym = state.currency || "¥";
+    const total = state.accounts.reduce((s, a) => s + Number(a.balance || 0), 0);
+    const badge = document.getElementById("accountsTotalBadge");
+    if (badge) badge.textContent = `总资产 ${curSym}${total.toFixed(2)}`;
+    const grid = document.getElementById("accountsGrid");
+    if (!grid) return;
+    grid.innerHTML = state.accounts.map(a => `
+      <button type="button" data-edit-acc="${a.id}" style="text-align:left;border:1px solid var(--border);background:var(--card-soft);border-radius:12px;padding:10px;cursor:pointer;color:var(--text);">
+        <div style="font-size:11px;color:var(--muted);">${escapeHtml(a.name)}</div>
+        <div style="font-size:15px;font-weight:800;margin-top:2px;">${curSym}${Number(a.balance || 0).toFixed(2)}</div>
+      </button>
+    `).join("");
+    grid.querySelectorAll("[data-edit-acc]").forEach(btn => btn.addEventListener("click", () => {
+      const acc = state.accounts.find(x => x.id === btn.getAttribute("data-edit-acc"));
+      if (!acc) return;
+      const val = window.prompt(`输入「${acc.name}」当前余额（${curSym}）：`, String(acc.balance || 0));
+      if (val === null) return;
+      const num = Number(val.trim());
+      if (isNaN(num)) { showToast("请输入有效数字"); return; }
+      acc.balance = Number(num.toFixed(2));
+      saveState(); renderAccountsOverview();
+      showToast(`已更新「${acc.name}」余额`);
+    }));
+  }
+
+  function renderSavingsGoals() {
+    const list = document.getElementById("savingsGoalsList");
+    if (!list) return;
+    const goals = Array.isArray(state.savingsGoals) ? state.savingsGoals : [];
+    const curSym = state.currency || "¥";
+    if (!goals.length) {
+      list.innerHTML = `<div class="manage-sub" style="padding:8px 0;">还没有攒钱目标，点右上角「+ 新目标」建一个（如耳机、旅行、应急金）</div>`;
+      return;
+    }
+    list.innerHTML = goals.map(g => {
+      const pct = g.target > 0 ? Math.min(100, Math.round((Number(g.saved || 0) / Number(g.target)) * 100)) : 0;
+      return `
+        <div style="background:var(--card-soft);border-radius:12px;padding:10px 12px;margin-top:8px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+            <div style="font-weight:700;font-size:13px;">${escapeHtml(g.name)} <span style="font-size:11px;color:#0F766E;">${pct}%</span></div>
+            <div style="display:flex;gap:6px;">
+              <button type="button" class="mini-primary-btn" data-save-goal="${g.id}" style="font-size:11px;padding:4px 9px;">+ 存一笔</button>
+              <button type="button" class="mini-del-btn" data-del-goal="${g.id}" style="font-size:11px;padding:4px 8px;">删</button>
+            </div>
+          </div>
+          <div style="height:7px;background:var(--card);border-radius:999px;overflow:hidden;margin:7px 0 5px;">
+            <div style="height:100%;width:${pct}%;background:linear-gradient(90deg,#0F766E,#14B8A6);border-radius:999px;"></div>
+          </div>
+          <div style="font-size:11px;color:var(--muted);">已攒 <strong>${curSym}${Number(g.saved || 0).toFixed(2)}</strong> / 目标 ${curSym}${Number(g.target || 0).toFixed(2)}</div>
+        </div>
+      `;
+    }).join("");
+
+    list.querySelectorAll("[data-save-goal]").forEach(btn => btn.addEventListener("click", () => {
+      const g = state.savingsGoals.find(x => x.id === btn.getAttribute("data-save-goal"));
+      if (!g) return;
+      const val = window.prompt(`往「${g.name}」存入多少（${curSym}）？（可填负数取出）`, "50");
+      if (val === null) return;
+      const num = Number(val.trim());
+      if (isNaN(num) || num === 0) return;
+      g.saved = Math.max(0, Number((Number(g.saved || 0) + num).toFixed(2)));
+      saveState(); renderSavingsGoals();
+      showToast(num > 0 ? `已向「${g.name}」存入 ${curSym}${num.toFixed(2)}` : `已取出 ${curSym}${Math.abs(num).toFixed(2)}`);
+    }));
+
+    list.querySelectorAll("[data-del-goal]").forEach(btn => btn.addEventListener("click", () => {
+      const gid = btn.getAttribute("data-del-goal");
+      state.savingsGoals = (state.savingsGoals || []).filter(x => x.id !== gid);
+      saveState(); renderSavingsGoals();
+      showToast("已删除该攒钱目标");
+    }));
+  }
+
+  const addSavingsGoalBtn = document.getElementById("addSavingsGoalBtn");
+  if (addSavingsGoalBtn) addSavingsGoalBtn.addEventListener("click", () => {
+    const name = window.prompt("输入攒钱目标名称（例如：新耳机 / 毕业旅行 / 应急金）：", "");
+    if (!name || !name.trim()) return;
+    const tgtStr = window.prompt(`「${name.trim()}」的目标金额（${state.currency || "¥"}）：`, "500");
+    if (!tgtStr) return;
+    const tgt = Number(tgtStr.trim());
+    if (isNaN(tgt) || tgt <= 0) { showToast("目标金额需大于 0"); return; }
+    if (!Array.isArray(state.savingsGoals)) state.savingsGoals = [];
+    state.savingsGoals.push({ id: `goal_${Date.now()}`, name: name.trim(), target: Number(tgt.toFixed(2)), saved: 0 });
+    saveState(); renderSavingsGoals();
+    showToast(`已新建目标「${name.trim()}」`);
+  });
+
+  function refreshV270SettingsUI() {
+    const accBtn = document.getElementById("toggleAccountsCardBtn");
+    if (accBtn) accBtn.textContent = `首页资产账户总览（微信/支付宝/银行卡/校园卡）：${state.showAccounts ? "开" : "关"}`;
+    let ep = { meituan: false, taobao: false, douyin: false };
+    try {
+      if (window.AndroidBridge && window.AndroidBridge.getExtraPlatformsJson) {
+        ep = JSON.parse(window.AndroidBridge.getExtraPlatformsJson() || "{}");
+      }
+    } catch (e) {}
+    const map = [
+      ["togglePlatMeituanBtn", "meituan", "美团"],
+      ["togglePlatTaobaoBtn", "taobao", "淘宝"],
+      ["togglePlatDouyinBtn", "douyin", "抖音"]
+    ];
+    map.forEach(([id, key, lbl]) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      const on = Boolean(ep[key]);
+      el.textContent = `${lbl}：${on ? "开" : "关"}`;
+      el.style.background = on ? "var(--primary)" : "var(--card-soft)";
+      el.style.color = on ? "#fff" : "var(--text)";
+    });
+  }
+
+  const toggleAccountsCardBtn = document.getElementById("toggleAccountsCardBtn");
+  if (toggleAccountsCardBtn) toggleAccountsCardBtn.addEventListener("click", () => {
+    state.showAccounts = !state.showAccounts;
+    saveState();
+    renderAccountsOverview();
+    refreshV270SettingsUI();
+    showToast(state.showAccounts ? "已在首页开启资产账户总览" : "已隐藏资产账户总览");
+  });
+
+  [["togglePlatMeituanBtn", "meituan"], ["togglePlatTaobaoBtn", "taobao"], ["togglePlatDouyinBtn", "douyin"]].forEach(([id, key]) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener("click", () => {
+      if (window.AndroidBridge && window.AndroidBridge.toggleExtraPlatform && window.AndroidBridge.getExtraPlatformsJson) {
+        const cur = JSON.parse(window.AndroidBridge.getExtraPlatformsJson() || "{}");
+        window.AndroidBridge.toggleExtraPlatform(key, !cur[key]);
+        refreshV270SettingsUI();
+      } else {
+        showToast("请在安卓 App 内开关消费平台识别");
+      }
+    });
+  });
 
   /* ===== 启动初始化（所有变量与事件注册完毕后再执行 render） ===== */
   hydrateStaticIcons();

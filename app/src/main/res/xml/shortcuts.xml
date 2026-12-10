@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="add_expense"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_add_expense"
+        android:shortcutLongLabel="@string/shortcut_add_expense">
+        <intent
+            android:action="com.monthlytracker.app.OPEN_ADD_EXPENSE"
+            android:targetPackage="com.monthlytracker.app"
+            android:targetClass="com.monthlytracker.app.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="add_income"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_add_income"
+        android:shortcutLongLabel="@string/shortcut_add_income">
+        <intent
+            android:action="com.monthlytracker.app.OPEN_ADD_INCOME"
+            android:targetPackage="com.monthlytracker.app"
+            android:targetClass="com.monthlytracker.app.MainActivity" />
+    </shortcut>
+</shortcuts>
