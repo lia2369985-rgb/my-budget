@@ -393,6 +393,98 @@
   .clean-details { margin-top: 8px; border-top: 1px solid var(--border); padding-top: 8px; }
   .clean-details summary { font-size: 12px; color: var(--text-sub); font-weight: 600; cursor: pointer; list-style: none; display: flex; align-items: center; justify-content: space-between; padding: 4px 2px; }
   .clean-details summary::-webkit-details-marker { display: none; }
+
+  /* ===== Custom App Dialog (Zero Browser Prompt/Confirm) ===== */
+  .app-dialog-mask {
+    position: fixed; inset: 0; z-index: 9999;
+    display: none; align-items: center; justify-content: center;
+    padding: 20px;
+    background: rgba(5, 10, 22, 0.56);
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    animation: dlgFadeIn 0.16s ease-out;
+  }
+  .app-dialog-mask.open { display: flex; }
+  .app-dialog-card {
+    width: 100%; max-width: 360px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 24px;
+    overflow: hidden;
+    box-shadow: 0 22px 54px rgba(0, 0, 0, 0.34);
+    animation: dlgPopIn 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .app-dialog-bar {
+    height: 4px;
+    background: linear-gradient(90deg, #0F766E, #14B8A6, #38BDF8);
+  }
+  .app-dialog-card.danger .app-dialog-bar {
+    background: linear-gradient(90deg, #EF4444, #F97316);
+  }
+  .app-dialog-inner { padding: 18px 18px 16px; }
+  .app-dialog-head { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+  .app-dialog-badge {
+    width: 40px; height: 40px; border-radius: 14px; flex-shrink: 0;
+    display: flex; align-items: center; justify-content: center;
+    background: rgba(15, 118, 110, 0.14); color: #14B8A6; font-size: 19px; font-weight: 800;
+  }
+  .app-dialog-card.danger .app-dialog-badge {
+    background: rgba(239, 68, 68, 0.14); color: #EF4444;
+  }
+  .app-dialog-title { font-size: 16px; font-weight: 800; color: var(--text); line-height: 1.3; }
+  .app-dialog-sub { font-size: 12px; color: var(--muted); margin-top: 2px; line-height: 1.45; }
+  .app-dialog-field { margin-bottom: 12px; }
+  .app-dialog-label { font-size: 12px; font-weight: 700; color: var(--muted); margin-bottom: 6px; display: block; }
+  .app-dialog-input-wrap {
+    display: flex; align-items: center; gap: 6px;
+    background: var(--card-soft); border: 1.5px solid var(--border);
+    border-radius: 14px; padding: 0 12px; transition: border-color 0.15s, box-shadow 0.15s;
+  }
+  .app-dialog-input-wrap:focus-within {
+    border-color: #14B8A6; box-shadow: 0 0 0 3px rgba(20, 184, 166, 0.18);
+  }
+  .app-dialog-prefix { font-size: 15px; font-weight: 800; color: #14B8A6; }
+  .app-dialog-input {
+    width: 100%; border: none; outline: none; background: transparent;
+    color: var(--text); font-size: 15px; font-weight: 600; padding: 11px 0;
+  }
+  .app-dialog-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+  .app-dialog-chip {
+    border: 1px solid var(--border); background: var(--card-soft); color: var(--text);
+    border-radius: 999px; padding: 5px 11px; font-size: 12px; font-weight: 600;
+    cursor: pointer; transition: all 0.15s;
+  }
+  .app-dialog-chip.active, .app-dialog-chip:active {
+    background: #0F766E; color: #fff; border-color: #0F766E;
+  }
+  .app-dialog-catgrid {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px;
+    max-height: 210px; overflow-y: auto; margin-bottom: 12px; padding-right: 2px;
+  }
+  .app-dialog-catbtn {
+    border: 1.5px solid var(--border); background: var(--card-soft); color: var(--text);
+    border-radius: 12px; padding: 8px 6px; font-size: 12px; font-weight: 600;
+    cursor: pointer; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .app-dialog-catbtn.active {
+    border-color: #14B8A6; background: rgba(20, 184, 166, 0.16); color: #14B8A6; font-weight: 800;
+  }
+  .app-dialog-actions { display: grid; grid-template-columns: 1fr 1.2fr; gap: 10px; margin-top: 6px; }
+  .app-dialog-btn-cancel {
+    border: 1px solid var(--border); background: var(--card-soft); color: var(--muted);
+    border-radius: 14px; padding: 11px; font-size: 14px; font-weight: 700; cursor: pointer;
+  }
+  .app-dialog-btn-ok {
+    border: none; background: linear-gradient(135deg, #0F766E, #14B8A6); color: #fff;
+    border-radius: 14px; padding: 11px; font-size: 14px; font-weight: 800; cursor: pointer;
+    box-shadow: 0 6px 16px rgba(15, 118, 110, 0.28);
+  }
+  .app-dialog-card.danger .app-dialog-btn-ok {
+    background: linear-gradient(135deg, #EF4444, #F97316);
+    box-shadow: 0 6px 16px rgba(239, 68, 68, 0.28);
+  }
+  @keyframes dlgFadeIn { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes dlgPopIn { from { opacity: 0; transform: scale(0.92) translateY(8px); } to { opacity: 1; transform: scale(1) translateY(0); } }
+
 </style>
 </head>
 <body>
@@ -968,6 +1060,28 @@
 </div>
 
 <div class="toast" id="toast"></div>
+
+
+<!-- Unified Custom App Dialog -->
+<div class="app-dialog-mask" id="appCustomDialog" role="dialog" aria-modal="true">
+  <div class="app-dialog-card" id="appDialogCard">
+    <div class="app-dialog-bar"></div>
+    <div class="app-dialog-inner">
+      <div class="app-dialog-head">
+        <div class="app-dialog-badge" id="appDialogBadge">✦</div>
+        <div style="min-width:0;flex:1;">
+          <div class="app-dialog-title" id="appDialogTitle">标题</div>
+          <div class="app-dialog-sub" id="appDialogSub"></div>
+        </div>
+      </div>
+      <div id="appDialogBody"></div>
+      <div class="app-dialog-actions">
+        <button type="button" class="app-dialog-btn-cancel" id="appDialogCancelBtn">取消</button>
+        <button type="button" class="app-dialog-btn-ok" id="appDialogOkBtn">确定</button>
+      </div>
+    </div>
+  </div>
+</div>
 
 <script>
 (function () {
@@ -1655,7 +1769,7 @@
   };
 
   window.handleAndroidBack = function () {
-    const anyOpen = ["txModal", "budgetModal", "catModal", "recModal", "clearModal", "updateModal"].some(id => document.getElementById(id).classList.contains("open"));
+    const anyOpen = ["txModal", "budgetModal", "catModal", "recModal", "clearModal", "updateModal", "appCustomDialog"].some(id => document.getElementById(id).classList.contains("open"));
     if (anyOpen) { closeModals(); return true; }
     return false;
   };
@@ -2196,7 +2310,7 @@
     document.getElementById("txModal").classList.add("open");
   }
 
-  function closeModals() { ["txModal", "budgetModal", "catModal", "recModal", "clearModal", "updateModal"].forEach(id => document.getElementById(id).classList.remove("open")); }
+  function closeModals() { ["txModal", "budgetModal", "catModal", "recModal", "clearModal", "updateModal", "appCustomDialog"].forEach(id => document.getElementById(id).classList.remove("open")); }
 
   function saveCurrentTx() {
     const amt = evaluateExpr(calcExpr);
@@ -2429,19 +2543,89 @@
     saveState(); render();
     showToast(`训练 ${trained} 条新规则，重算归类 ${updated} 笔账单`);
   });
+
+  /* ===== 统一原生风自定义弹窗引擎（彻底替换浏览器 prompt/confirm） ===== */
+  var _appDialogCloseFn = null;
+  function closeAppDialog() {
+    const mask = document.getElementById("appCustomDialog");
+    if (mask) mask.classList.remove("open");
+    _appDialogCloseFn = null;
+  }
+  function openAppDialog(opts) {
+    const mask = document.getElementById("appCustomDialog");
+    const card = document.getElementById("appDialogCard");
+    const badge = document.getElementById("appDialogBadge");
+    const titleEl = document.getElementById("appDialogTitle");
+    const subEl = document.getElementById("appDialogSub");
+    const bodyEl = document.getElementById("appDialogBody");
+    const okBtn = document.getElementById("appDialogOkBtn");
+    const cancelBtn = document.getElementById("appDialogCancelBtn");
+    if (!mask || !card || !bodyEl) return;
+
+    card.classList.toggle("danger", Boolean(opts.danger));
+    badge.textContent = opts.icon || (opts.danger ? "!" : "✦");
+    titleEl.textContent = opts.title || "";
+    subEl.textContent = opts.sub || "";
+    subEl.style.display = opts.sub ? "block" : "none";
+    okBtn.textContent = opts.okText || "确定";
+    cancelBtn.textContent = opts.cancelText || "取消";
+    bodyEl.innerHTML = opts.bodyHtml || "";
+
+    mask.classList.add("open");
+    if (typeof opts.onMount === "function") opts.onMount(bodyEl);
+
+    const firstInput = bodyEl.querySelector("input");
+    if (firstInput) setTimeout(() => { try { firstInput.focus(); firstInput.select(); } catch (e) {} }, 60);
+
+    okBtn.onclick = () => {
+      if (typeof opts.onConfirm === "function") {
+        const keepOpen = opts.onConfirm(bodyEl);
+        if (keepOpen === true) return;
+      }
+      closeAppDialog();
+    };
+    cancelBtn.onclick = () => closeAppDialog();
+    mask.onclick = (e) => { if (e.target === mask) closeAppDialog(); };
+  }
+
   const addRuleBtn = document.getElementById("addMerchantRuleBtn");
   if (addRuleBtn) addRuleBtn.addEventListener("click", () => {
-    const kw = prompt("输入商户或店名关键词（如：香满食舟）：");
-    if (!kw || !kw.trim()) return;
-    const catName = prompt("输入要归入的分类名称（如：餐饮、奶茶零食、学习、购物）：", "餐饮");
-    if (!catName || !catName.trim()) return;
     const allCats = [...getExpenseCats(), ...getIncomeCats()];
-    const matchedCat = allCats.find(c => c.name.includes(catName.trim())) || getExpenseCats()[0];
-    const txType = getIncomeCats().some(c => c.id === matchedCat.id) ? "income" : "expense";
-    if (!state.merchantRules) state.merchantRules = {};
-    state.merchantRules[kw.trim().slice(0, 16)] = { category: matchedCat.id, type: txType, hits: 1, updatedAt: Date.now() };
-    saveState(); render();
-    showToast(`已记住：${kw.trim()} → ${matchedCat.name}`);
+    let pickedCat = allCats[0];
+    openAppDialog({
+      icon: "✎",
+      title: "教一条分类规则",
+      sub: "以后遇到包含该关键词的商户，自动归入对应分类",
+      okText: "保存规则",
+      bodyHtml: `
+        <div class="app-dialog-field">
+          <label class="app-dialog-label">商户或店名关键词</label>
+          <div class="app-dialog-input-wrap">
+            <input type="text" class="app-dialog-input" id="dlgRuleKw" placeholder="如：瑞幸、香满食舟、校园超市" />
+          </div>
+        </div>
+        <label class="app-dialog-label">选择归入分类</label>
+        <div class="app-dialog-catgrid" id="dlgRuleCats">
+          ${allCats.map((c, i) => `<button type="button" class="app-dialog-catbtn ${i === 0 ? "active" : ""}" data-cid="${c.id}">${escapeHtml(c.name)}</button>`).join("")}
+        </div>
+      `,
+      onMount: (body) => {
+        body.querySelectorAll("[data-cid]").forEach(btn => btn.addEventListener("click", () => {
+          body.querySelectorAll("[data-cid]").forEach(b => b.classList.remove("active"));
+          btn.classList.add("active");
+          pickedCat = allCats.find(c => c.id === btn.getAttribute("data-cid")) || allCats[0];
+        }));
+      },
+      onConfirm: (body) => {
+        const kw = (body.querySelector("#dlgRuleKw")?.value || "").trim();
+        if (!kw) { showToast("请输入商户或店名关键词"); return true; }
+        const txType = getIncomeCats().some(c => c.id === pickedCat.id) ? "income" : "expense";
+        if (!state.merchantRules) state.merchantRules = {};
+        state.merchantRules[kw.slice(0, 16)] = { category: pickedCat.id, type: txType, hits: 1, updatedAt: Date.now() };
+        saveState(); render();
+        showToast(`已记住：${kw} → ${pickedCat.name}`);
+      }
+    });
   });
   const addAliasBtn = document.getElementById("addSelfAliasBtn");
   if (addAliasBtn) addAliasBtn.addEventListener("click", () => {
@@ -2483,7 +2667,7 @@
   });
 
   ["closeTxModal", "closeBudgetModal", "closeCatModal", "closeRecModal", "closeClearModal", "cancelClearBtn"].forEach(id => document.getElementById(id).addEventListener("click", closeModals));
-  ["txModal", "budgetModal", "catModal", "recModal", "clearModal", "updateModal"].forEach(id => document.getElementById(id).addEventListener("click", e => { if (e.target.id === id) closeModals(); }));
+  ["txModal", "budgetModal", "catModal", "recModal", "clearModal", "updateModal", "appCustomDialog"].forEach(id => document.getElementById(id).addEventListener("click", e => { if (e.target.id === id) closeModals(); }));
 
   document.getElementById("searchInput").addEventListener("input", e => { searchQuery = e.target.value; renderTxList(getMonthTransactions(viewYear, viewMonth)); });
   document.getElementById("exportCsvBtn").addEventListener("click", () => {
@@ -3061,33 +3245,57 @@
   const batchRecatBtn = document.getElementById("batchRecatBtn");
   if (batchRecatBtn) batchRecatBtn.addEventListener("click", () => {
     if (batchSelectedIds.size === 0) { showToast("请先勾选要改分类的账单"); return; }
-    const cats = getExpenseCats();
-    const listStr = cats.map((c, i) => `${i + 1}.${c.name}`).join("  ");
-    const ans = window.prompt(`输入分类编号（将已选 ${batchSelectedIds.size} 笔统一改为）：\n${listStr}`, "1");
-    if (!ans) return;
-    const idx = Number(ans.trim()) - 1;
-    if (isNaN(idx) || idx < 0 || idx >= cats.length) { showToast("编号无效"); return; }
-    const targetCat = cats[idx];
-    let n = 0;
-    state.transactions.forEach(t => {
-      if (batchSelectedIds.has(t.id)) { t.category = targetCat.id; n++; }
+    const cats = [...getExpenseCats(), ...getIncomeCats()];
+    let targetCat = cats[0];
+    openAppDialog({
+      icon: "⇄",
+      title: `批量修改分类（${batchSelectedIds.size} 笔）`,
+      sub: "直接点选下方目标分类，一键统一归类",
+      okText: "确认修改",
+      bodyHtml: `
+        <div class="app-dialog-catgrid">
+          ${cats.map((c, i) => `<button type="button" class="app-dialog-catbtn ${i === 0 ? "active" : ""}" data-cid="${c.id}">${escapeHtml(c.name)}</button>`).join("")}
+        </div>
+      `,
+      onMount: (body) => {
+        body.querySelectorAll("[data-cid]").forEach(btn => btn.addEventListener("click", () => {
+          body.querySelectorAll("[data-cid]").forEach(b => b.classList.remove("active"));
+          btn.classList.add("active");
+          targetCat = cats.find(c => c.id === btn.getAttribute("data-cid")) || cats[0];
+        }));
+      },
+      onConfirm: () => {
+        let n = 0;
+        state.transactions.forEach(t => {
+          if (batchSelectedIds.has(t.id)) { t.category = targetCat.id; n++; }
+        });
+        batchSelectedIds.clear();
+        batchSelectMode = false;
+        saveState(); render();
+        showToast(`已将 ${n} 笔账单改为「${targetCat.name}」`);
+      }
     });
-    batchSelectedIds.clear();
-    batchSelectMode = false;
-    saveState(); render();
-    showToast(`已将 ${n} 笔账单改为「${targetCat.name}」`);
   });
 
   const batchDeleteBtn = document.getElementById("batchDeleteBtn");
   if (batchDeleteBtn) batchDeleteBtn.addEventListener("click", () => {
     if (batchSelectedIds.size === 0) { showToast("请先勾选要删除的账单"); return; }
-    if (!window.confirm(`确定删除选中的 ${batchSelectedIds.size} 笔账单吗？`)) return;
-    const n = batchSelectedIds.size;
-    state.transactions = state.transactions.filter(t => !batchSelectedIds.has(t.id));
-    batchSelectedIds.clear();
-    batchSelectMode = false;
-    saveState(); render();
-    showToast(`已批量删除 ${n} 笔账单`);
+    const count = batchSelectedIds.size;
+    openAppDialog({
+      danger: true,
+      icon: "✕",
+      title: `删除选中的 ${count} 笔账单？`,
+      sub: "删除后将无法恢复，请确认后再继续",
+      okText: "确认删除",
+      bodyHtml: "",
+      onConfirm: () => {
+        state.transactions = state.transactions.filter(t => !batchSelectedIds.has(t.id));
+        batchSelectedIds.clear();
+        batchSelectMode = false;
+        saveState(); render();
+        showToast(`已批量删除 ${count} 笔账单`);
+      }
+    });
   });
 
   function renderAccountsOverview() {
@@ -3118,13 +3326,40 @@
     grid.querySelectorAll("[data-edit-acc]").forEach(btn => btn.addEventListener("click", () => {
       const acc = state.accounts.find(x => x.id === btn.getAttribute("data-edit-acc"));
       if (!acc) return;
-      const val = window.prompt(`输入「${acc.name}」当前余额（${curSym}）：`, String(acc.balance || 0));
-      if (val === null) return;
-      const num = Number(val.trim());
-      if (isNaN(num)) { showToast("请输入有效数字"); return; }
-      acc.balance = Number(num.toFixed(2));
-      saveState(); renderAccountsOverview();
-      showToast(`已更新「${acc.name}」余额`);
+      openAppDialog({
+        icon: "¥",
+        title: `校准「${acc.name}」余额`,
+        sub: "输入当前实际可用余额，总资产将实时汇总",
+        okText: "保存余额",
+        bodyHtml: `
+          <div class="app-dialog-field">
+            <label class="app-dialog-label">当前余额</label>
+            <div class="app-dialog-input-wrap">
+              <span class="app-dialog-prefix">${curSym}</span>
+              <input type="number" step="0.01" inputmode="decimal" class="app-dialog-input" id="dlgAccBal" value="${Number(acc.balance || 0)}" placeholder="0.00" />
+            </div>
+          </div>
+          <div class="app-dialog-chips">
+            <button type="button" class="app-dialog-chip" data-qbal="0">清零</button>
+            <button type="button" class="app-dialog-chip" data-qbal="100">100</button>
+            <button type="button" class="app-dialog-chip" data-qbal="500">500</button>
+            <button type="button" class="app-dialog-chip" data-qbal="1000">1000</button>
+          </div>
+        `,
+        onMount: (body) => {
+          const inp = body.querySelector("#dlgAccBal");
+          body.querySelectorAll("[data-qbal]").forEach(c => c.addEventListener("click", () => {
+            if (inp) inp.value = c.getAttribute("data-qbal");
+          }));
+        },
+        onConfirm: (body) => {
+          const num = Number((body.querySelector("#dlgAccBal")?.value || "").trim());
+          if (isNaN(num)) { showToast("请输入有效数字"); return true; }
+          acc.balance = Number(num.toFixed(2));
+          saveState(); renderAccountsOverview();
+          showToast(`已更新「${acc.name}」余额`);
+        }
+      });
     }));
   }
 
@@ -3159,13 +3394,43 @@
     list.querySelectorAll("[data-save-goal]").forEach(btn => btn.addEventListener("click", () => {
       const g = state.savingsGoals.find(x => x.id === btn.getAttribute("data-save-goal"));
       if (!g) return;
-      const val = window.prompt(`往「${g.name}」存入多少（${curSym}）？（可填负数取出）`, "50");
-      if (val === null) return;
-      const num = Number(val.trim());
-      if (isNaN(num) || num === 0) return;
-      g.saved = Math.max(0, Number((Number(g.saved || 0) + num).toFixed(2)));
-      saveState(); renderSavingsGoals();
-      showToast(num > 0 ? `已向「${g.name}」存入 ${curSym}${num.toFixed(2)}` : `已取出 ${curSym}${Math.abs(num).toFixed(2)}`);
+      openAppDialog({
+        icon: "+",
+        title: `往「${g.name}」存一笔`,
+        sub: `当前已攒 ${curSym}${Number(g.saved || 0).toFixed(2)} / 目标 ${curSym}${Number(g.target || 0).toFixed(2)}`,
+        okText: "确认存入",
+        bodyHtml: `
+          <div class="app-dialog-chips">
+            <button type="button" class="app-dialog-chip" data-qdep="20">+${curSym}20</button>
+            <button type="button" class="app-dialog-chip active" data-qdep="50">+${curSym}50</button>
+            <button type="button" class="app-dialog-chip" data-qdep="100">+${curSym}100</button>
+            <button type="button" class="app-dialog-chip" data-qdep="200">+${curSym}200</button>
+            <button type="button" class="app-dialog-chip" data-qdep="-50">取出 50</button>
+          </div>
+          <div class="app-dialog-field">
+            <label class="app-dialog-label">金额（输入负数可取出）</label>
+            <div class="app-dialog-input-wrap">
+              <span class="app-dialog-prefix">${curSym}</span>
+              <input type="number" step="0.01" inputmode="decimal" class="app-dialog-input" id="dlgDepAmt" value="50" placeholder="50" />
+            </div>
+          </div>
+        `,
+        onMount: (body) => {
+          const inp = body.querySelector("#dlgDepAmt");
+          body.querySelectorAll("[data-qdep]").forEach(c => c.addEventListener("click", () => {
+            body.querySelectorAll("[data-qdep]").forEach(x => x.classList.remove("active"));
+            c.classList.add("active");
+            if (inp) inp.value = c.getAttribute("data-qdep");
+          }));
+        },
+        onConfirm: (body) => {
+          const num = Number((body.querySelector("#dlgDepAmt")?.value || "").trim());
+          if (isNaN(num) || num === 0) { showToast("请输入非 0 金额"); return true; }
+          g.saved = Math.max(0, Number((Number(g.saved || 0) + num).toFixed(2)));
+          saveState(); renderSavingsGoals();
+          showToast(num > 0 ? `已向「${g.name}」存入 ${curSym}${num.toFixed(2)}` : `已取出 ${curSym}${Math.abs(num).toFixed(2)}`);
+        }
+      });
     }));
 
     list.querySelectorAll("[data-del-goal]").forEach(btn => btn.addEventListener("click", () => {
@@ -3178,16 +3443,52 @@
 
   const addSavingsGoalBtn = document.getElementById("addSavingsGoalBtn");
   if (addSavingsGoalBtn) addSavingsGoalBtn.addEventListener("click", () => {
-    const name = window.prompt("输入攒钱目标名称（例如：新耳机 / 毕业旅行 / 应急金）：", "");
-    if (!name || !name.trim()) return;
-    const tgtStr = window.prompt(`「${name.trim()}」的目标金额（${state.currency || "¥"}）：`, "500");
-    if (!tgtStr) return;
-    const tgt = Number(tgtStr.trim());
-    if (isNaN(tgt) || tgt <= 0) { showToast("目标金额需大于 0"); return; }
-    if (!Array.isArray(state.savingsGoals)) state.savingsGoals = [];
-    state.savingsGoals.push({ id: `goal_${Date.now()}`, name: name.trim(), target: Number(tgt.toFixed(2)), saved: 0 });
-    saveState(); renderSavingsGoals();
-    showToast(`已新建目标「${name.trim()}」`);
+    const curSym = state.currency || "¥";
+    openAppDialog({
+      icon: "★",
+      title: "新建攒钱小目标",
+      sub: "定一个心愿目标，每次从结余里存一点",
+      okText: "创建目标",
+      bodyHtml: `
+        <div class="app-dialog-chips">
+          <button type="button" class="app-dialog-chip" data-preset="新耳机|300">新耳机 300</button>
+          <button type="button" class="app-dialog-chip" data-preset="短途旅行|1000">短途旅行 1000</button>
+          <button type="button" class="app-dialog-chip" data-preset="应急金|2000">应急金 2000</button>
+        </div>
+        <div class="app-dialog-field">
+          <label class="app-dialog-label">目标名称</label>
+          <div class="app-dialog-input-wrap">
+            <input type="text" class="app-dialog-input" id="dlgGoalName" placeholder="如：新耳机 / 毕业旅行 / 应急金" />
+          </div>
+        </div>
+        <div class="app-dialog-field">
+          <label class="app-dialog-label">目标金额</label>
+          <div class="app-dialog-input-wrap">
+            <span class="app-dialog-prefix">${curSym}</span>
+            <input type="number" step="0.01" inputmode="decimal" class="app-dialog-input" id="dlgGoalTgt" value="500" placeholder="500" />
+          </div>
+        </div>
+      `,
+      onMount: (body) => {
+        const nInp = body.querySelector("#dlgGoalName");
+        const tInp = body.querySelector("#dlgGoalTgt");
+        body.querySelectorAll("[data-preset]").forEach(c => c.addEventListener("click", () => {
+          const parts = (c.getAttribute("data-preset") || "").split("|");
+          if (nInp) nInp.value = parts[0] || "";
+          if (tInp) tInp.value = parts[1] || "500";
+        }));
+      },
+      onConfirm: (body) => {
+        const name = (body.querySelector("#dlgGoalName")?.value || "").trim();
+        const tgt = Number((body.querySelector("#dlgGoalTgt")?.value || "").trim());
+        if (!name) { showToast("请输入目标名称"); return true; }
+        if (isNaN(tgt) || tgt <= 0) { showToast("目标金额需大于 0"); return true; }
+        if (!Array.isArray(state.savingsGoals)) state.savingsGoals = [];
+        state.savingsGoals.push({ id: `goal_${Date.now()}`, name, target: Number(tgt.toFixed(2)), saved: 0 });
+        saveState(); renderSavingsGoals();
+        showToast(`已新建目标「${name}」`);
+      }
+    });
   });
 
   function refreshV270SettingsUI() {
