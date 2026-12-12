@@ -563,7 +563,7 @@ class WeChatAccessibilityService : AccessibilityService() {
         // Ignore "申请退款" button text; only treat as refund on true refund-completed detail pages
         val cleanForRefund = joined.replace("申请退款", "").replace("退货包运费", "").replace("7天无理由退货", "")
         val isRefund = Regex("退款成功|退款详情|已全额退款|已原路退回|退款已到账|退回多多钱包|返现已到账").containsMatchIn(cleanForRefund)
-        val isPaidOrder = Regex("拼团中|拼单成功|待发货|已发货|待收货|支付成功|付款成功|交易成功|仅用\d+小时发货|商家已发货").containsMatchIn(joined)
+        val isPaidOrder = Regex("拼团中|拼单成功|待发货|已发货|待收货|支付成功|付款成功|交易成功|仅用\\d+小时发货|商家已发货").containsMatchIn(joined)
         if (!isRefund && !isPaidOrder) return
 
         // Extract actual paid / refund amount (strictly anchored so bottom recommended items never match)
