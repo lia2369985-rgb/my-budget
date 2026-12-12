@@ -485,7 +485,48 @@
   @keyframes dlgFadeIn { from { opacity: 0; } to { opacity: 1; } }
   @keyframes dlgPopIn { from { opacity: 0; transform: scale(0.92) translateY(8px); } to { opacity: 1; transform: scale(1) translateY(0); } }
 
-</style>
+
+    .bank-logo-badge {
+      width: 26px; height: 26px; border-radius: 50%; background: #ffffff;
+      display: inline-flex; align-items: center; justify-content: center;
+      padding: 3px; flex-shrink: 0; box-shadow: 0 1px 4px rgba(0,0,0,0.14);
+      overflow: hidden;
+    }
+    .bank-logo-badge img { width: 100%; height: 100%; object-fit: contain; display: block; }
+    .bank-logo-mini {
+      width: 15px; height: 15px; border-radius: 50%; background: #ffffff;
+      display: inline-flex; align-items: center; justify-content: center;
+      padding: 1.5px; flex-shrink: 0; vertical-align: middle; margin-right: 4px;
+    }
+    .bank-logo-mini img { width: 100%; height: 100%; object-fit: contain; display: block; }
+    .bank-tail-tag {
+      font-size: 10px; padding: 1px 5px; border-radius: 6px;
+      background: rgba(20,184,166,0.14); color: #14B8A6; font-weight: 700;
+      margin-left: 4px; flex-shrink: 0;
+    }
+    .bank-detect-banner {
+      display: none; align-items: center; gap: 10px; padding: 9px 12px;
+      border-radius: 12px; margin-top: 8px;
+      background: rgba(20,184,166,0.14); border: 1px solid rgba(20,184,166,0.45);
+      color: var(--text); font-size: 12px;
+    }
+    .bank-detect-banner.show { display: flex; }
+    .bank-picker-grid {
+      display: grid; grid-template-columns: repeat(2, 1fr); gap: 7px;
+      max-height: 185px; overflow-y: auto; padding: 2px 1px; margin-top: 8px;
+    }
+    .bank-pick-item {
+      display: flex; align-items: center; gap: 7px; padding: 7px 8px;
+      border-radius: 11px; border: 1px solid var(--border);
+      background: var(--card-soft); color: var(--text); cursor: pointer;
+      text-align: left; font-size: 12px; font-weight: 600; transition: border-color .15s, background .15s;
+    }
+    .bank-pick-item.selected {
+      border-color: #14B8A6; background: rgba(20,184,166,0.16); color: #14B8A6;
+    }
+    .bank-pick-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  </style>
 </head>
 <body>
 
@@ -589,12 +630,15 @@
     </div>
 
     <div class="card" id="accountsOverviewCard" style="display:none;">
-      <div class="card-header">
-        <div>
+      <div class="card-header" style="align-items:flex-start;gap:8px;">
+        <div style="min-width:0;flex:1;">
           <div class="card-title">我的资产账户</div>
-          <div class="card-sub" id="accountsTotalSub">点击任意账户可校准当前余额</div>
+          <div class="card-sub" id="accountsTotalSub">支付/收款自动实时加减，支持按银行卡独立扣款</div>
         </div>
-        <span class="smart-badge on" id="accountsTotalBadge">总资产 ¥0</span>
+        <div style="display:flex;flex-direction:column;align-items:flex-end;gap:6px;flex-shrink:0;">
+          <span class="smart-badge on" id="accountsTotalBadge">总资产 ¥0</span>
+          <button type="button" id="addBankCardBtn" style="border:1px solid rgba(20,184,166,0.45);background:rgba(20,184,166,0.14);color:#14B8A6;border-radius:999px;padding:3px 10px;font-size:11px;font-weight:700;cursor:pointer;">+ 添加银行卡</button>
+        </div>
       </div>
       <div id="accountsGrid" style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;"></div>
     </div>
@@ -933,6 +977,10 @@
       <input type="text" id="txNoteInput" placeholder="备注：如 食堂午饭、奖学金、退款..." maxlength="40" />
       <input type="date" id="txDateInput" />
     </div>
+    <div id="txAccountPickerRow" style="display:none;align-items:center;gap:6px;margin:0 0 10px;overflow-x:auto;padding-bottom:2px;">
+      <span style="font-size:11px;color:var(--muted);flex-shrink:0;">账户:</span>
+      <div id="txAccountPills" style="display:flex;gap:6px;flex-wrap:nowrap;"></div>
+    </div>
 
     <div class="keypad" id="calcKeypad">
       <button type="button" class="key-btn" data-key="7">7</button>
@@ -1083,6 +1131,7 @@
   </div>
 </div>
 
+<script src="bank_catalog.js"></script>
 <script>
 (function () {
   const IS_ANDROID = true;
@@ -1433,6 +1482,84 @@
     }
     syncSmartRulesToNative();
   }
+
+  var selectedAccountId = "wechat";
+  function ensureAccountsList() {
+    if (!Array.isArray(state.accounts) || !state.accounts.length) {
+      state.accounts = [
+        { id: "wechat", name: "微信零钱", balance: 0 },
+        { id: "alipay", name: "支付宝", balance: 0 },
+        { id: "bank", name: "银行卡", balance: 0 },
+        { id: "campus", name: "校园卡", balance: 0 }
+      ];
+    }
+    return state.accounts;
+  }
+  function inferAccountIdFromSource(source, note, payMethodHint) {
+    const s = `${payMethodHint || ""} ${source || ""} ${note || ""}`.trim();
+    const accs = ensureAccountsList();
+    const customBanks = accs.filter(a => a && (a.bankCode || String(a.id || "").startsWith("bank_")));
+
+    // Priority 1: Exact 4-digit card tail number match (e.g. 尾号6821 / (6821) / *6821)
+    if (customBanks.length > 0) {
+      const tailMatch = s.match(/(?:尾号\s*[（(]?|[（(]|\*+)(\d{4})[)）]?/);
+      if (tailMatch && tailMatch[1]) {
+        const hitByTail = customBanks.find(b => b.tail && String(b.tail).trim() === tailMatch[1]);
+        if (hitByTail) return hitByTail.id;
+      }
+      // Priority 2: Match specific bank name or official aliases (e.g. 农行 / 农业银行 / 招商银行)
+      const lowerS = s.toLowerCase();
+      for (let i = 0; i < customBanks.length; i++) {
+        const cb = customBanks[i];
+        const info = (window.getBankByCode && cb.bankCode) ? window.getBankByCode(cb.bankCode) : null;
+        const keywords = [cb.name, cb.bankShort, ...(info && info.aliases ? info.aliases : [])].filter(Boolean);
+        if (keywords.some(k => k.length >= 2 && lowerS.indexOf(String(k).toLowerCase()) !== -1)) {
+          return cb.id;
+        }
+      }
+    }
+
+    // Priority 3: Standard built-in accounts
+    if (/支付宝|花呗|余额宝/.test(s)) return "alipay";
+    if (/银行|储蓄卡|信用卡|云闪付/.test(s)) {
+      // If user only added 1 specific bank card, prefer it over generic "bank"
+      if (customBanks.length === 1) return customBanks[0].id;
+      return "bank";
+    }
+    if (/校园卡|一卡通|饭卡/.test(s)) return "campus";
+    if (/微信|拼多多|美团|抖音/.test(s)) return "wechat";
+    return "wechat";
+  }
+  function applyAccountDelta(accountId, txType, amount, multiplier) {
+    if (!accountId || accountId === "none") return;
+    const amt = Number(amount || 0);
+    if (!amt || isNaN(amt)) return;
+    const accs = ensureAccountsList();
+    const acc = accs.find(a => a.id === accountId);
+    if (!acc) return;
+    const sign = (txType === "income" ? 1 : -1) * (multiplier || 1);
+    acc.balance = Number((Number(acc.balance || 0) + sign * amt).toFixed(2));
+  }
+  function renderTxAccountPicker() {
+    const row = document.getElementById("txAccountPickerRow");
+    const box = document.getElementById("txAccountPills");
+    if (!row || !box) return;
+    if (!state.showAccounts) { row.style.display = "none"; return; }
+    row.style.display = "flex";
+    const opts = [...ensureAccountsList().map(a => ({
+      id: a.id,
+      name: a.tail ? `${a.name}(${a.tail})` : a.name,
+      icon: a.bankIcon || ""
+    })), { id: "none", name: "不联动", icon: "" }];
+    box.innerHTML = opts.map(o => `
+      <button type="button" data-tx-acc="${o.id}" style="display:inline-flex;align-items:center;border:1px solid ${selectedAccountId === o.id ? '#14B8A6' : 'var(--border)'};background:${selectedAccountId === o.id ? 'rgba(20,184,166,0.18)' : 'var(--card-soft)'};color:${selectedAccountId === o.id ? '#14B8A6' : 'var(--text)'};border-radius:999px;padding:4px 10px;font-size:11px;font-weight:700;cursor:pointer;white-space:nowrap;">${o.icon ? `<span class="bank-logo-mini"><img src="${escapeHtml(o.icon)}" alt="" /></span>` : ""}${escapeHtml(o.name)}</button>
+    `).join("");
+    box.querySelectorAll("[data-tx-acc]").forEach(btn => btn.addEventListener("click", () => {
+      selectedAccountId = btn.getAttribute("data-tx-acc") || "wechat";
+      renderTxAccountPicker();
+    }));
+  }
+
   function getPersona() { return PERSONA_CONFIGS[state.persona] || PERSONA_CONFIGS.student; }
   function getExpenseCats() { return [...getPersona().expenseCats, ...state.customCategories]; }
   function getIncomeCats() { return getPersona().incomeCats; }
@@ -1718,12 +1845,22 @@
                 if (item.category) target.category = item.category;
                 if (item.note) target.note = item.note;
                 target.isGenericNote = false;
+                // If detail page revealed a specific bank card (e.g. 农业银行 尾号6821), transfer balance deduction from generic account!
+                if (state.showAccounts && item.payMethodHint && !target.isInternalTransfer) {
+                  const refinedAcc = inferAccountIdFromSource(item.source, item.note, item.payMethodHint);
+                  if (refinedAcc && refinedAcc !== "none" && target.accountId && refinedAcc !== target.accountId) {
+                    applyAccountDelta(target.accountId, target.type || "expense", target.amount, -1);
+                    applyAccountDelta(refinedAcc, target.type || "expense", target.amount, 1);
+                    target.accountId = refinedAcc;
+                  }
+                }
               }
               fixedCount++;
               return;
             }
           }
 
+          const autoAcc = state.showAccounts ? inferAccountIdFromSource(item.source, item.note, item.payMethodHint) : "none";
           state.transactions.push({
             id: item.id || `auto_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
             type: txType,
@@ -1731,11 +1868,16 @@
             amount: amt,
             category: item.category || (txType === "income" ? "other_inc" : "other"),
             note: item.note || "自动记账",
+            source: item.source || "",
+            accountId: autoAcc,
             isInternalTransfer: Boolean(item.isInternalTransfer),
             hasExactDate: exact,
             isGenericNote: Boolean(item.isGenericNote),
             createdAt: item.createdAt || Date.now()
           });
+          if (autoAcc !== "none" && !item.isInternalTransfer) {
+            applyAccountDelta(autoAcc, txType, amt, 1);
+          }
           addedCount++;
         });
         saveState(); render();
@@ -2163,12 +2305,15 @@
       e.stopPropagation();
       const orig = state.transactions.find(t => t.id === btn.getAttribute("data-copy-tx"));
       if (!orig) return;
+      const copyAcc = state.showAccounts ? (orig.accountId || inferAccountIdFromSource(orig.source, orig.note)) : "none";
       state.transactions.push({
         ...orig,
         id: `tx_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         date: todayStr(),
+        accountId: copyAcc,
         createdAt: Date.now()
       });
+      if (copyAcc !== "none" && !orig.isInternalTransfer) applyAccountDelta(copyAcc, orig.type || "expense", orig.amount, 1);
       saveState(); render();
       showToast(`已复制再记一笔：${fmt(orig.amount)}`);
     }));
@@ -2176,6 +2321,10 @@
     listEl.querySelectorAll("[data-del-tx]").forEach(btn => btn.addEventListener("click", e => {
       e.stopPropagation();
       const tid = btn.getAttribute("data-del-tx");
+      const prev = state.transactions.find(t => t.id === tid);
+      if (prev && prev.accountId && prev.accountId !== "none" && !prev.isInternalTransfer) {
+        applyAccountDelta(prev.accountId, prev.type || "expense", prev.amount, -1);
+      }
       state.transactions = state.transactions.filter(t => t.id !== tid);
       saveState(); render();
       showToast("已删除该笔账单");
@@ -2306,7 +2455,8 @@
     document.getElementById("txNoteInput").value = tx ? (tx.note || "") : "";
     document.getElementById("txDateInput").value = tx ? tx.date : todayStr();
     document.getElementById("deleteTxBtn").style.display = tx ? "inline-block" : "none";
-    renderCatPicker(); updateCalcUI();
+    selectedAccountId = (tx && tx.accountId) ? tx.accountId : (tx ? inferAccountIdFromSource(tx.source, tx.note) : "wechat");
+    renderCatPicker(); updateCalcUI(); renderTxAccountPicker();
     document.getElementById("txModal").classList.add("open");
   }
 
@@ -2318,13 +2468,24 @@
     const note = document.getElementById("txNoteInput").value.trim();
     const date = document.getElementById("txDateInput").value || todayStr();
     const learnedNow = learnMerchantRule(note, txModalType, selectedCatId, true);
+    const accToUse = state.showAccounts ? selectedAccountId : "none";
     if (editingTxId) {
       const idx = state.transactions.findIndex(t => t.id === editingTxId);
-      if (idx >= 0) state.transactions[idx] = { ...state.transactions[idx], type: txModalType, amount: Number(amt.toFixed(2)), category: selectedCatId, note, date };
-      showToast(learnedNow ? "账单已更新，并记住该商户分类" : "账单已更新");
+      if (idx >= 0) {
+        const prev = state.transactions[idx];
+        if (prev.accountId && prev.accountId !== "none" && !prev.isInternalTransfer) {
+          applyAccountDelta(prev.accountId, prev.type || "expense", prev.amount, -1);
+        }
+        state.transactions[idx] = { ...prev, type: txModalType, amount: Number(amt.toFixed(2)), category: selectedCatId, note, date, accountId: accToUse };
+        if (accToUse !== "none" && !prev.isInternalTransfer) {
+          applyAccountDelta(accToUse, txModalType, amt, 1);
+        }
+      }
+      showToast(learnedNow ? "账单已更新，并同步账户余额" : "账单已更新");
     } else {
-      state.transactions.push({ id: `tx_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, type: txModalType, amount: Number(amt.toFixed(2)), category: selectedCatId, note, date, createdAt: Date.now() });
-      showToast(learnedNow ? "已记一笔，并记住该商户分类" : (txModalType === "income" ? "已记入一笔收入/回款" : "已记一笔支出"));
+      state.transactions.push({ id: `tx_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, type: txModalType, amount: Number(amt.toFixed(2)), category: selectedCatId, note, date, accountId: accToUse, createdAt: Date.now() });
+      if (accToUse !== "none") applyAccountDelta(accToUse, txModalType, amt, 1);
+      showToast(learnedNow ? "已记一笔，并同步账户余额" : (txModalType === "income" ? "已记入一笔收入/回款" : "已记一笔支出"));
     }
     const [y, m] = date.split("-").map(Number);
     if (y && m) { viewYear = y; viewMonth = m; }
@@ -3289,6 +3450,11 @@
       okText: "确认删除",
       bodyHtml: "",
       onConfirm: () => {
+        state.transactions.forEach(t => {
+          if (batchSelectedIds.has(t.id) && t.accountId && t.accountId !== "none" && !t.isInternalTransfer) {
+            applyAccountDelta(t.accountId, t.type || "expense", t.amount, -1);
+          }
+        });
         state.transactions = state.transactions.filter(t => !batchSelectedIds.has(t.id));
         batchSelectedIds.clear();
         batchSelectMode = false;
@@ -3298,39 +3464,192 @@
     });
   });
 
+  function openAddBankCardDialog() {
+    const curSym = state.currency || "¥";
+    const allBanks = Array.isArray(window.MAINSTREAM_BANKS) ? window.MAINSTREAM_BANKS : [];
+    let pickedBank = allBanks[0] || { code: "ICBC", name: "中国工商银行", short: "工商银行", icon: "banks/ICBC.png" };
+
+    openAppDialog({
+      icon: "卡",
+      title: "添加银行卡账户",
+      sub: "输卡号前6位自动识别，或直接搜索选择主流银行",
+      okText: "添加此卡",
+      bodyHtml: `
+        <div class="app-dialog-field">
+          <label class="app-dialog-label">卡号前 6 位自动识别（选填 · 仅本地识别不保存）</label>
+          <div class="app-dialog-input-wrap">
+            <input type="text" inputmode="numeric" maxlength="19" class="app-dialog-input" id="dlgBankBin" placeholder="例如输入 622848 / 622202 / 621700..." />
+          </div>
+          <div class="bank-detect-banner" id="dlgBankDetectBanner"></div>
+        </div>
+        <div class="app-dialog-field" style="margin-top:8px;">
+          <label class="app-dialog-label">或直接搜索选择银行（已内置 ${allBanks.length} 家主流银行）</label>
+          <div class="app-dialog-input-wrap">
+            <input type="text" class="app-dialog-input" id="dlgBankSearch" placeholder="搜索银行，如：农行、招商、广东农信、建行..." />
+          </div>
+          <div class="bank-picker-grid" id="dlgBankPickerGrid"></div>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1.2fr;gap:8px;margin-top:8px;">
+          <div class="app-dialog-field" style="margin:0;">
+            <label class="app-dialog-label">卡尾号（4位，推荐）</label>
+            <div class="app-dialog-input-wrap">
+              <input type="text" inputmode="numeric" maxlength="4" class="app-dialog-input" id="dlgBankTail" placeholder="如 6821" />
+            </div>
+          </div>
+          <div class="app-dialog-field" style="margin:0;">
+            <label class="app-dialog-label">当前余额</label>
+            <div class="app-dialog-input-wrap">
+              <span class="app-dialog-prefix">${curSym}</span>
+              <input type="number" step="0.01" inputmode="decimal" class="app-dialog-input" id="dlgBankBal" value="0" placeholder="0.00" />
+            </div>
+          </div>
+        </div>
+      `,
+      onMount: (body) => {
+        const binInp = body.querySelector("#dlgBankBin");
+        const searchInp = body.querySelector("#dlgBankSearch");
+        const gridEl = body.querySelector("#dlgBankPickerGrid");
+        const bannerEl = body.querySelector("#dlgBankDetectBanner");
+
+        function renderBankGrid(list) {
+          if (!gridEl) return;
+          if (!list.length) {
+            gridEl.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--muted);font-size:12px;padding:14px 0;">未找到匹配的银行，可尝试输入简称如「农行」「招商」</div>`;
+            return;
+          }
+          gridEl.innerHTML = list.map(b => `
+            <button type="button" class="bank-pick-item ${pickedBank && pickedBank.code === b.code ? "selected" : ""}" data-bcode="${b.code}">
+              ${b.icon ? `<span class="bank-logo-badge" style="width:22px;height:22px;padding:2px;"><img src="${escapeHtml(b.icon)}" alt="" /></span>` : ""}
+              <span>${escapeHtml(b.short || b.name)}</span>
+            </button>
+          `).join("");
+          gridEl.querySelectorAll("[data-bcode]").forEach(btn => btn.addEventListener("click", () => {
+            const found = allBanks.find(x => x.code === btn.getAttribute("data-bcode"));
+            if (found) {
+              pickedBank = found;
+              renderBankGrid(window.searchBanks ? window.searchBanks(searchInp ? searchInp.value : "") : allBanks);
+            }
+          }));
+        }
+
+        renderBankGrid(allBanks);
+
+        if (searchInp) {
+          searchInp.addEventListener("input", () => {
+            const list = window.searchBanks ? window.searchBanks(searchInp.value) : allBanks;
+            renderBankGrid(list);
+          });
+        }
+
+        if (binInp) {
+          binInp.addEventListener("input", () => {
+            const digits = (binInp.value || "").replace(/\D/g, "");
+            if (digits.length < 4) {
+              if (bannerEl) bannerEl.classList.remove("show");
+              return;
+            }
+            const hit = window.lookupBankByBin ? window.lookupBankByBin(digits) : null;
+            if (hit && bannerEl) {
+              pickedBank = {
+                code: hit.code,
+                name: hit.name,
+                short: hit.short,
+                icon: hit.icon || ""
+              };
+              bannerEl.innerHTML = `
+                ${hit.icon ? `<span class="bank-logo-badge"><img src="${escapeHtml(hit.icon)}" alt="" /></span>` : `<span class="bank-logo-badge" style="font-size:11px;font-weight:800;color:#0F766E;">银</span>`}
+                <div style="min-width:0;flex:1;">
+                  <div style="font-weight:800;font-size:12px;">已识别：${escapeHtml(hit.name)} · ${escapeHtml(hit.cardTypeName || "银行卡")}</div>
+                  <div style="font-size:10px;color:var(--muted);">已自动选中，不会保存卡号前缀</div>
+                </div>
+              `;
+              bannerEl.classList.add("show");
+              renderBankGrid(window.searchBanks ? window.searchBanks(searchInp ? searchInp.value : "") : allBanks);
+            } else if (bannerEl && digits.length >= 6) {
+              bannerEl.innerHTML = `<div style="font-size:11px;color:var(--muted);">未匹配到该 6 位卡段，请在下方搜索框直接选择发卡银行</div>`;
+              bannerEl.classList.add("show");
+            } else if (bannerEl) {
+              bannerEl.classList.remove("show");
+            }
+          });
+        }
+      },
+      onConfirm: (body) => {
+        if (!pickedBank || !pickedBank.code) { showToast("请先选择一家银行"); return true; }
+        const tailRaw = (body.querySelector("#dlgBankTail")?.value || "").replace(/\D/g, "").slice(0, 4);
+        const balNum = Number((body.querySelector("#dlgBankBal")?.value || "0").trim());
+        if (isNaN(balNum)) { showToast("请输入有效余额数字"); return true; }
+        const accs = ensureAccountsList();
+        const newId = `bank_${pickedBank.code.toLowerCase()}_${tailRaw || Date.now().toString(36).slice(-4)}`;
+        const dup = accs.find(a => a.bankCode === pickedBank.code && (a.tail || "") === tailRaw);
+        if (dup) {
+          showToast(`已存在相同的「${pickedBank.short}${tailRaw ? "(" + tailRaw + ")" : ""}」账户`);
+          return true;
+        }
+        accs.push({
+          id: newId,
+          name: pickedBank.short || pickedBank.name,
+          bankCode: pickedBank.code,
+          bankShort: pickedBank.short || pickedBank.name,
+          bankIcon: pickedBank.icon || "",
+          tail: tailRaw,
+          balance: Number(balNum.toFixed(2))
+        });
+        saveState();
+        renderAccountsOverview();
+        renderTxAccountPicker();
+        showToast(`已添加「${pickedBank.short}${tailRaw ? " 尾号" + tailRaw : ""}」`);
+      }
+    });
+  }
+
   function renderAccountsOverview() {
     const card = document.getElementById("accountsOverviewCard");
     if (!card) return;
     if (!state.showAccounts) { card.style.display = "none"; return; }
     card.style.display = "block";
-    if (!Array.isArray(state.accounts) || !state.accounts.length) {
-      state.accounts = [
-        { id: "wechat", name: "微信零钱", balance: 0 },
-        { id: "alipay", name: "支付宝", balance: 0 },
-        { id: "bank", name: "银行卡", balance: 0 },
-        { id: "campus", name: "校园卡", balance: 0 }
-      ];
-    }
+    const accs = ensureAccountsList();
     const curSym = state.currency || "¥";
-    const total = state.accounts.reduce((s, a) => s + Number(a.balance || 0), 0);
+    const total = accs.reduce((s, a) => s + Number(a.balance || 0), 0);
     const badge = document.getElementById("accountsTotalBadge");
     if (badge) badge.textContent = `总资产 ${curSym}${total.toFixed(2)}`;
+
+    const addBtn = document.getElementById("addBankCardBtn");
+    if (addBtn && !addBtn.dataset.bound) {
+      addBtn.dataset.bound = "1";
+      addBtn.addEventListener("click", openAddBankCardDialog);
+    }
+
     const grid = document.getElementById("accountsGrid");
     if (!grid) return;
-    grid.innerHTML = state.accounts.map(a => `
-      <button type="button" data-edit-acc="${a.id}" style="text-align:left;border:1px solid var(--border);background:var(--card-soft);border-radius:12px;padding:10px;cursor:pointer;color:var(--text);">
-        <div style="font-size:11px;color:var(--muted);">${escapeHtml(a.name)}</div>
-        <div style="font-size:15px;font-weight:800;margin-top:2px;">${curSym}${Number(a.balance || 0).toFixed(2)}</div>
-      </button>
-    `).join("");
+    grid.innerHTML = accs.map(a => {
+      const iconHtml = a.bankIcon
+        ? `<span class="bank-logo-badge"><img src="${escapeHtml(a.bankIcon)}" alt="" /></span>`
+        : "";
+      const tailHtml = a.tail ? `<span class="bank-tail-tag">${escapeHtml(a.tail)}</span>` : "";
+      return `
+        <button type="button" data-edit-acc="${a.id}" style="display:flex;align-items:center;gap:8px;text-align:left;border:1px solid var(--border);background:var(--card-soft);border-radius:12px;padding:10px;cursor:pointer;color:var(--text);min-width:0;">
+          ${iconHtml}
+          <div style="min-width:0;flex:1;">
+            <div style="display:flex;align-items:center;font-size:11px;color:var(--muted);">
+              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(a.name)}</span>
+              ${tailHtml}
+            </div>
+            <div style="font-size:15px;font-weight:800;margin-top:2px;">${curSym}${Number(a.balance || 0).toFixed(2)}</div>
+          </div>
+        </button>
+      `;
+    }).join("");
+
     grid.querySelectorAll("[data-edit-acc]").forEach(btn => btn.addEventListener("click", () => {
       const acc = state.accounts.find(x => x.id === btn.getAttribute("data-edit-acc"));
       if (!acc) return;
+      const isCustomBank = Boolean(acc.bankCode || String(acc.id || "").startsWith("bank_"));
       openAppDialog({
         icon: "¥",
-        title: `校准「${acc.name}」余额`,
-        sub: "输入当前实际可用余额，总资产将实时汇总",
-        okText: "保存余额",
+        title: `管理「${acc.name}${acc.tail ? " (" + acc.tail + ")" : ""}」`,
+        sub: isCustomBank ? "可校准余额、修改 4 位尾号，或移除此银行卡" : "输入当前实际可用余额，总资产将实时汇总",
+        okText: "保存修改",
         bodyHtml: `
           <div class="app-dialog-field">
             <label class="app-dialog-label">当前余额</label>
@@ -3345,19 +3664,45 @@
             <button type="button" class="app-dialog-chip" data-qbal="500">500</button>
             <button type="button" class="app-dialog-chip" data-qbal="1000">1000</button>
           </div>
+          ${isCustomBank ? `
+            <div class="app-dialog-field" style="margin-top:10px;">
+              <label class="app-dialog-label">卡尾号（4 位，用于自动精准匹配该卡扣款）</label>
+              <div class="app-dialog-input-wrap">
+                <input type="text" inputmode="numeric" maxlength="4" class="app-dialog-input" id="dlgEditBankTail" value="${escapeHtml(acc.tail || "")}" placeholder="如 6821" />
+              </div>
+            </div>
+            <div style="margin-top:10px;text-align:right;">
+              <button type="button" id="dlgRemoveBankBtn" style="border:1px solid rgba(244,63,94,0.4);background:rgba(244,63,94,0.12);color:#F43F5E;border-radius:10px;padding:6px 12px;font-size:12px;font-weight:700;cursor:pointer;">移除此银行卡（保留历史账单）</button>
+            </div>
+          ` : ""}
         `,
         onMount: (body) => {
           const inp = body.querySelector("#dlgAccBal");
           body.querySelectorAll("[data-qbal]").forEach(c => c.addEventListener("click", () => {
             if (inp) inp.value = c.getAttribute("data-qbal");
           }));
+          const rmBtn = body.querySelector("#dlgRemoveBankBtn");
+          if (rmBtn) {
+            rmBtn.addEventListener("click", () => {
+              state.accounts = state.accounts.filter(x => x.id !== acc.id);
+              saveState();
+              closeModals();
+              renderAccountsOverview();
+              renderTxAccountPicker();
+              showToast(`已移除「${acc.name}」`);
+            });
+          }
         },
         onConfirm: (body) => {
           const num = Number((body.querySelector("#dlgAccBal")?.value || "").trim());
           if (isNaN(num)) { showToast("请输入有效数字"); return true; }
           acc.balance = Number(num.toFixed(2));
-          saveState(); renderAccountsOverview();
-          showToast(`已更新「${acc.name}」余额`);
+          if (isCustomBank) {
+            const tailInp = body.querySelector("#dlgEditBankTail");
+            if (tailInp) acc.tail = (tailInp.value || "").replace(/\D/g, "").slice(0, 4);
+          }
+          saveState(); renderAccountsOverview(); renderTxAccountPicker();
+          showToast(`已更新「${acc.name}」`);
         }
       });
     }));

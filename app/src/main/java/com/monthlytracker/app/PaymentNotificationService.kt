@@ -43,7 +43,10 @@ class PaymentNotificationService : NotificationListenerService() {
             "看车", "购车权益", "打车券", "优惠券", "代金券", "满减券", "立减金", "红包雨",
             "额度实时更新", "花呗额度", "借呗额度", "可借额度", "额度详情", "瓜分", "抽奖",
             "免费领", "限时特惠", "直播间", "抢购", "有哪些", "支付宝卡包", "卡包", "购车",
-            "专属权益", "会员权益", "邀请好友", "助力", "砍一刀", "特价", "秒杀", "大促", "推荐"
+            "专属权益", "会员权益", "邀请好友", "助力", "砍一刀", "特价", "秒杀", "大促", "推荐",
+            // PDD promo & price-drop blacklist
+            "商品降价", "降价提醒", "消费金", "申请消费金", "下单直接抵扣", "直接抵扣", "膨胀金",
+            "补贴金", "无门槛", "省钱月卡", "待使用", "快去使用", "即将失效", "会员领取提醒"
         )
         private val INCOME_KEYWORDS = listOf(
             "收款成功", "已收款", "已收钱", "向你付款", "收到转账", "到账", "转入", "入账",
@@ -87,7 +90,11 @@ class PaymentNotificationService : NotificationListenerService() {
             val sourceLabel = when {
                 pkg == WECHAT_PKG -> "微信"
                 pkg == ALIPAY_PKG -> "支付宝"
-                pkg == PDD_PKG -> "拼多多"
+                pkg == PDD_PKG -> {
+                    val isRealPddTx = Regex("退款成功|已退款|退款到账|退回至您|返现已到账|多多钱包扣款|多多支付扣款").containsMatchIn(fullText)
+                    if (!isRealPddTx) return null
+                    "拼多多"
+                }
                 SMS_PKG_HINTS.any { pkg.lowercase(Locale.ROOT).contains(it) } ||
                     BANK_KEYWORDS.any { fullText.contains(it) } -> {
                     if (BANK_KEYWORDS.none { fullText.contains(it) }) return null
@@ -144,9 +151,44 @@ class PaymentNotificationService : NotificationListenerService() {
                 put("note", note)
                 put("isInternalTransfer", isSelfTransfer)
                 put("isGenericNote", isGenericPayOnly)
+                put("payMethodHint", extractPayMethodHint(fullText))
                 put("createdAt", System.currentTimeMillis())
                 put("source", sourceLabel)
             }
+        }
+
+        private fun extractPayMethodHint(text: String): String {
+            if (text.isBlank()) return ""
+            val parts = mutableListOf<String>()
+            val bankNames = listOf(
+                "工商银行", "工行", "农业银行", "农行", "建设银行", "建行", "中国银行", "中行",
+                "交通银行", "交行", "邮政储蓄银行", "邮储银行", "邮储", "邮政银行",
+                "招商银行", "招行", "平安银行", "浦发银行", "浦东发展银行", "中信银行",
+                "民生银行", "广发银行", "兴业银行", "光大银行", "华夏银行", "浙商银行",
+                "渤海银行", "恒丰银行", "北京银行", "上海银行", "宁波银行", "南京银行",
+                "江苏银行", "杭州银行", "广州银行", "广州农商", "广东农信", "农村信用社",
+                "深圳农商", "东莞银行", "成都银行", "重庆银行", "徽商银行", "天津银行",
+                "长沙银行", "北京农商", "上海农商", "花呗", "余额宝", "零钱通", "零钱"
+            )
+            for (b in bankNames) {
+                if (text.contains(b)) {
+                    parts.add(b)
+                    break
+                }
+            }
+            val tailPatterns = listOf(
+                Regex("""尾号\s*[（(]?\s*(\d{4})\s*[)）]?"""),
+                Regex("""[（(]\s*(\d{4})\s*[)）]"""),
+                Regex("""\*+(\d{4})""")
+            )
+            for (pat in tailPatterns) {
+                val m = pat.find(text)
+                if (m != null) {
+                    parts.add("尾号${m.groupValues[1]}")
+                    break
+                }
+            }
+            return parts.joinToString(" ").trim()
         }
 
         private fun matchesSelfAlias(fullText: String, aliasesJson: String): Boolean {
@@ -375,6 +417,7 @@ class PaymentNotificationService : NotificationListenerService() {
                 put("isInternalTransfer", isSelfTransfer)
                 put("hasExactDate", hasExactDate)
                 put("isEnrichment", isEnrichment)
+                put("payMethodHint", extractPayMethodHint(combined))
                 put("createdAt", System.currentTimeMillis())
                 put("source", sourceLabel)
             }

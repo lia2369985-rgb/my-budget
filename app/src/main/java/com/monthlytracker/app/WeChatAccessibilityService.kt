@@ -117,7 +117,7 @@ class WeChatAccessibilityService : AccessibilityService() {
 
         // Strict payment-result / refund anchors for Pinduoduo (never trigger on product browsing pages!)
         private val PDD_FAST_ANCHORS = arrayOf(
-            "拼团中", "拼单成功", "待发货", "支付成功", "付款成功", "实付：",
+            "订单编号", "拼团中", "拼单成功", "待发货", "支付成功", "付款成功", "实付：",
             "退款成功", "退款详情", "已原路退回", "退款已到账", "返现已到账"
         )
 
@@ -530,28 +530,46 @@ class WeChatAccessibilityService : AccessibilityService() {
         val joined = texts.joinToString(" ")
         if (Regex("输入支付密码|请输入支付密码|验证指纹|面容支付|立即支付|确认支付|去支付|待付款|免密支付开通").containsMatchIn(joined)) return
 
-        val isRefund = Regex("退款成功|退款详情|已全额退款|已原路退回|退款已到账|退回多多钱包|返现已到账").containsMatchIn(joined)
-        val isPaidOrder = Regex("拼团中|拼单成功|待发货|已发货|待收货|支付成功|付款成功|交易成功").containsMatchIn(joined)
-        val hasOrderAnchor = Regex("实付|订单编号|退款金额|已退回|返现已到账").containsMatchIn(joined)
-        if ((!isRefund && !isPaidOrder) || !hasOrderAnchor) return
+        // STRICTLY block PDD Order List / Search pages (which stack multiple old orders and have no 订单编号!)
+        if (Regex("搜索更多|去搜索|全部订单|购后小助手|追加评价").containsMatchIn(joined)) return
+        val paidCount = Regex("实付[：:]").findAll(joined).count()
+        if (paidCount > 1) return
+
+        // MUST be a single Order Detail or Refund Detail page containing an explicit 订单编号 (e.g. 261212-076839677513293)
+        val mOrd = Regex("""(\d{6})-(\d{12,20})""").find(joined) ?: return
+        if (!joined.contains("订单编号") && !joined.contains("退款详情")) return
+
+        val orderToken = mOrd.value
+        val ymd = mOrd.groupValues[1]
+        val yy = ymd.substring(0, 2).toIntOrNull()
+        val mm = ymd.substring(2, 4).toIntOrNull()
+        val dd = ymd.substring(4, 6).toIntOrNull()
+        val orderDate = if (yy != null && mm != null && dd != null && mm in 1..12 && dd in 1..31) {
+            "20${ymd.substring(0, 2)}-${ymd.substring(2, 4)}-${ymd.substring(4, 6)}"
+        } else null
+
+        // Never auto-record old historical orders (> 7 days old) when user is just viewing past records!
+        if (orderDate != null) {
+            try {
+                val parsed = SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(orderDate)
+                if (parsed != null) {
+                    val ageDays = (System.currentTimeMillis() - parsed.time) / (24L * 3600L * 1000L)
+                    if (ageDays > 7L || ageDays < -1L) return
+                }
+            } catch (_: Throwable) {
+            }
+        }
+
+        // Ignore "申请退款" button text; only treat as refund on true refund-completed detail pages
+        val cleanForRefund = joined.replace("申请退款", "").replace("退货包运费", "").replace("7天无理由退货", "")
+        val isRefund = Regex("退款成功|退款详情|已全额退款|已原路退回|退款已到账|退回多多钱包|返现已到账").containsMatchIn(cleanForRefund)
+        val isPaidOrder = Regex("拼团中|拼单成功|待发货|已发货|待收货|支付成功|付款成功|交易成功|仅用\d+小时发货|商家已发货").containsMatchIn(joined)
+        if (!isRefund && !isPaidOrder) return
 
         // Extract actual paid / refund amount (strictly anchored so bottom recommended items never match)
         val mAmt = Regex("""(?:实付|实际支付|支付金额|多多支付|退款金额|已退回|返现已到账)[^0-9¥￥]{0,8}[¥￥]?\s*([0-9,]+(?:\.[0-9]{1,2})?)""").find(joined)
         val amount = mAmt?.groupValues?.get(1)?.replace(",", "")?.toDoubleOrNull() ?: return
         if (amount <= 0.0 || amount > 1_000_000.0) return
-
-        // Extract PDD order ID (e.g. 261209-686114741833293) & exact date from YYMMDD prefix
-        val mOrd = Regex("""(\d{6})-(\d{12,20})""").find(joined)
-        val orderToken = mOrd?.value ?: ""
-        val orderDate = if (mOrd != null) {
-            val ymd = mOrd.groupValues[1]
-            val yy = ymd.substring(0, 2).toIntOrNull()
-            val mm = ymd.substring(2, 4).toIntOrNull()
-            val dd = ymd.substring(4, 6).toIntOrNull()
-            if (yy != null && mm != null && dd != null && mm in 1..12 && dd in 1..31) {
-                "20${ymd.substring(0, 2)}-${ymd.substring(2, 4)}-${ymd.substring(4, 6)}"
-            } else null
-        } else null
 
         // Only inspect nodes ABOVE "实付" / "订单编号" so bottom recommended products ("百事可乐" etc.) are excluded!
         val cutoffY = nodes.firstOrNull {
